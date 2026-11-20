@@ -27,6 +27,13 @@ public class SolverParameters {
     private int ants = 10;
 
     /**
+     * How often, at most, the best timetable so far is saved during a run, so a download mid-run
+     * gets better over time. Saved only when it has improved since the last save. 0 turns it off;
+     * the rough first timetable and the final one are saved regardless.
+     */
+    private long checkpointIntervalSeconds = 30;
+
+    /**
      * α — pheromone weight in the transition rule. How much an ant trusts what the colony learned.
      * Raising it converges faster and risks locking in early.
      */

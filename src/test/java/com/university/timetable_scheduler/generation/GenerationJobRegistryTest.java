@@ -55,8 +55,8 @@ class GenerationJobRegistryTest {
     @Test
     @DisplayName("releasing the claim allows the next generation")
     void releaseAllowsReuse() {
-        registry.reserve(schoolA, period).orElseThrow();
-        registry.release(schoolA, period);
+        GenerationJob first = registry.reserve(schoolA, period).orElseThrow();
+        registry.release(first);
 
         assertThat(registry.reserve(schoolA, period)).isPresent();
     }
@@ -92,7 +92,7 @@ class GenerationJobRegistryTest {
     void terminalJobsExpire() {
         GenerationJob finished = registry.reserve(schoolA, period).orElseThrow();
         finished.markSucceeded(now);
-        registry.release(schoolA, period);
+        registry.release(finished);
 
         UUID otherPeriod = UUID.randomUUID();
         GenerationJob stillRunning = registry.reserve(schoolA, otherPeriod).orElseThrow();

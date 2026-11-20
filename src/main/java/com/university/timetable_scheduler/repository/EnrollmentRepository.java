@@ -57,4 +57,13 @@ public interface EnrollmentRepository extends TenantAwareRepository<Enrollment> 
             @Param("schoolId") UUID schoolId,
             @Param("academicPeriodId") UUID academicPeriodId
     );
+
+    /** Number of live enrollments into sections of the given period, without loading them. */
+    @Query("""
+        SELECT COUNT(e) FROM Enrollment e
+        WHERE e.school.id = :schoolId
+          AND (e.isDeleted IS NULL OR e.isDeleted = false)
+          AND e.enrollmentSection.sectionAcademicPeriod.id = :academicPeriodId
+    """)
+    long countLiveByAcademicPeriod(@Param("schoolId") UUID schoolId, @Param("academicPeriodId") UUID academicPeriodId);
 }

@@ -176,7 +176,7 @@ class TimetableConflictServiceImplTest {
 
     private GenerationJob job() {
         GenerationJob job = new GenerationJob(school.getId(), period.getId(), Instant.now());
-        job.markRunning(Instant.now());
+        job.tryStart(Instant.now());
         return job;
     }
 
@@ -193,6 +193,12 @@ class TimetableConflictServiceImplTest {
         ReadTimetableConflictResponse.Data data = read().getData();
         assertThat(data.getGeneration().jobId()).isEqualTo(job.getJobId());
         assertThat(data.getGeneration().feasible()).isFalse();
+        // 1 unassigned event (100) and 2 clashing pairs (10 each), as the solver scored it.
+        assertThat(data.getGeneration().score().score()).isEqualTo(120);
+        assertThat(data.getGeneration().score().clashFree()).isFalse();
+        // The same score is served for the job, read back from its row.
+        assertThat(GenerationJobServiceImpl.status(conflictService.findByJobId(school.getId(), job.getJobId())
+                .orElseThrow()).getData().getScore().score()).isEqualTo(120);
         assertThat(data.getGeneration().totalEvents()).isEqualTo(5);
         assertThat(data.getGeneration().scheduledEvents()).isEqualTo(3);
         assertThat(data.getGeneration().roomClashes()).isEqualTo(1);

@@ -15,12 +15,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Tracks generation jobs in memory and allows one running generation per academic period.
  *
- * <p>Memory rather than a table because the run's real output is already durable on the Event rows;
- * a job record only says what is happening now. A persisted {@code RUNNING} row would also survive
- * the restart that killed its thread and stay that way without a reaper. The cost is that a status
- * lookup 404s after a restart — the message says where to read the timetable instead.
- *
- * <p>The in-flight guard is per-JVM. Scaling out would need a database advisory lock.
+ * <p>Live progress is only here, in memory. Each job also has a {@code TimetableGeneration} row,
+ * written when it is queued, whose {@code activePeriodLock} column is unique: that is what keeps
+ * the one-job-per-period rule across instances and restarts. This in-memory guard just answers the
+ * common case without a database round trip.
  */
 @Slf4j
 @Component
@@ -66,9 +64,31 @@ public class GenerationJobRegistry {
         return inFlight.get(new GenerationKey(schoolId, academicPeriodId));
     }
 
-    /** Must run in a {@code finally}, or the period stays locked until restart. */
-    public void release(UUID schoolId, UUID academicPeriodId) {
-        inFlight.remove(new GenerationKey(schoolId, academicPeriodId));
+    /**
+     * Frees the period, if this job still holds it. Must run in a {@code finally}, or the period
+     * stays locked until restart. Conditional because a job cancelled while queued releases at once,
+     * and its worker's later release must not free a newer job's claim.
+     */
+    public void release(GenerationJob job) {
+        inFlight.remove(new GenerationKey(job.getSchoolId(), job.getAcademicPeriodId()), job.getJobId());
+    }
+
+    /** Forgets a job that was never queued, e.g. because the database refused its lock. */
+    public void discard(GenerationJob job) {
+        release(job);
+        jobs.remove(job.getJobId());
+    }
+
+    /**
+     * The period's job: the one in flight if there is one, otherwise the most recently submitted
+     * that is still remembered.
+     */
+    public Optional<GenerationJob> findByPeriod(UUID schoolId, UUID academicPeriodId) {
+        UUID running = runningJobId(schoolId, academicPeriodId);
+        if (running != null && jobs.containsKey(running)) return Optional.of(jobs.get(running));
+        return jobs.values().stream()
+                .filter(job -> job.getSchoolId().equals(schoolId) && job.getAcademicPeriodId().equals(academicPeriodId))
+                .max(Comparator.comparing(GenerationJob::getSubmittedAt));
     }
 
     /** Another school's job reads as absent, not forbidden — a 403 would confirm it exists. */

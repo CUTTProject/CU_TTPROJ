@@ -1,6 +1,7 @@
 package com.university.timetable_scheduler.solver;
 
 import java.util.Random;
+import java.util.function.BooleanSupplier;
 
 /**
  * Method 1 from the spec (page-3 flowchart): repeatedly pick a conflicted event and move it to the
@@ -33,6 +34,15 @@ public final class MinConflictsLocalSearch {
      * @return the cost of that best state
      */
     public SolutionCost improve(ConflictCounter counter, long deadlineNanos) {
+        return improve(counter, deadlineNanos, () -> false);
+    }
+
+    /**
+     * As {@link #improve(ConflictCounter, long)}, also stopping once {@code stop} returns true. It is
+     * polled alongside the deadline, so a cancelled run stops within microseconds, not after
+     * {@code localSearchMaxSteps}.
+     */
+    public SolutionCost improve(ConflictCounter counter, long deadlineNanos, BooleanSupplier stop) {
         Solution current = counter.solution();
 
         SolutionCost bestCost = counter.cost();
@@ -45,7 +55,7 @@ public final class MinConflictsLocalSearch {
 
             // "Time_Limit reached?" — checked every 64 steps; nanoTime is cheap but not free,
             // and 64 steps of min-conflicts take microseconds.
-            if ((step & 0x3F) == 0 && System.nanoTime() >= deadlineNanos) break;
+            if ((step & 0x3F) == 0 && (System.nanoTime() >= deadlineNanos || stop.getAsBoolean())) break;
 
             // "Var :- A randomly chosen variable" (restricted to conflicted ones — repairing a
             // satisfied variable cannot reduce the cost).

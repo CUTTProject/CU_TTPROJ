@@ -32,7 +32,9 @@ public record SolverResult(Solution bestSolution,
         /** Time_Limit reached; returning the best found so far. */
         TIME_LIMIT_REACHED,
         /** Nothing to solve (no events, rooms, or timeslots). */
-        NOTHING_TO_SOLVE
+        NOTHING_TO_SOLVE,
+        /** Stopped on request; returning the best found so far. */
+        CANCELLED
     }
 
     public boolean isFeasible() {

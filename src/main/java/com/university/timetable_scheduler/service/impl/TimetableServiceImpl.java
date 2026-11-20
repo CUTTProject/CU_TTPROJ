@@ -176,7 +176,12 @@ public class TimetableServiceImpl implements TimetableService {
      * minutes into a background job.
      */
     public SolveOutcome runSolver(CspModel model) {
-        SolverResult result = new AcoTimetableSolver(model, solverParameters, newRandom()).solve();
+        return runSolver(model, SolverMonitor.NONE);
+    }
+
+    /** As {@link #runSolver(CspModel)}, reporting to and cancellable through {@code monitor}. */
+    public SolveOutcome runSolver(CspModel model, SolverMonitor monitor) {
+        SolverResult result = new AcoTimetableSolver(model, solverParameters, newRandom(), monitor).solve();
 
         if (!result.unschedulableEventIds().isEmpty()) {
             log.warn("{} event(s) could not be scheduled by any algorithm — their duration matches "
@@ -219,6 +224,24 @@ public class TimetableServiceImpl implements TimetableService {
                     candidate.room() != null ? candidate.room().getId() : null));
         }
         return assignment;
+    }
+
+    /**
+     * Saves a timetable the solver is still working on — its rough first one, or its best so far —
+     * so it can be read and downloaded mid-run. Every event in the model is written: placed ones
+     * get their slot and room, the rest are cleared. The final result overwrites it.
+     *
+     * @return how many events were placed
+     */
+    @Transactional
+    public int saveSnapshot(UUID schoolId, UUID academicPeriodId, CspModel model, Solution solution) {
+        Map<UUID, TimetableService.AssignmentIds> assignment = flattenAssignment(model, solution);
+        List<UUID> unplaced = new ArrayList<>();
+        for (int e = 0; e < model.eventCount(); e++) {
+            UUID id = model.event(e).getId();
+            if (!assignment.containsKey(id)) unplaced.add(id);
+        }
+        return applyAssignment(schoolId, academicPeriodId, assignment, unplaced);
     }
 
     /**
@@ -697,9 +720,17 @@ public class TimetableServiceImpl implements TimetableService {
      * UNASSIGNED section, which reads them from the events as they are now.
      */
     private void addConflictsSection(Document doc, UUID schoolId, UUID academicPeriodId) throws java.io.IOException {
+        // Mid-run, the events hold the job's best timetable so far, which has no conflicts recorded
+        // yet; the latest recorded ones belong to the previous run and would be wrong here.
+        if (timetableGenerationRepository.findFirstByActivePeriodLock(academicPeriodId).isPresent()) {
+            doc.add(new Paragraph("A generation is still running. This is its best timetable so far; "
+                    + "its conflicts will be listed once it finishes.")
+                    .setFontSize(9).setItalic().setMarginTop(14));
+            return;
+        }
         Optional<TimetableGeneration> latest = timetableGenerationRepository
-                .findFirstBySchool_IdAndAcademicPeriod_IdAndGenerationStatusAndIsDeletedFalseOrderByFinishedAtDesc(
-                        schoolId, academicPeriodId, JobEnum.JobStatus.SUCCEEDED);
+                .findFirstBySchool_IdAndAcademicPeriod_IdAndGenerationStatusInAndTotalEventsIsNotNullAndIsDeletedFalseOrderByFinishedAtDesc(
+                        schoolId, academicPeriodId, TimetableConflictServiceImpl.WROTE_TIMETABLE);
         if (latest.isEmpty()) return;
 
         List<String> dayOrder = List.of("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY");

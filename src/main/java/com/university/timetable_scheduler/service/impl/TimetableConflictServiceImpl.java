@@ -4,6 +4,7 @@ import com.university.timetable_scheduler.dto.request.timetable.ReadTimetableCon
 import com.university.timetable_scheduler.dto.response.timetable.ReadTimetableConflictResponse;
 import com.university.timetable_scheduler.dto.response.timetable.TimetableConflictDTO;
 import com.university.timetable_scheduler.dto.response.timetable.TimetableGenerationDTO;
+import com.university.timetable_scheduler.dto.response.timetable.TimetableScoreDTO;
 import com.university.timetable_scheduler.dto.response.timetable.UnassignedEventDTO;
 import com.university.timetable_scheduler.entity.*;
 import com.university.timetable_scheduler.generation.GenerationJob;
@@ -56,7 +57,54 @@ public class TimetableConflictServiceImpl {
     // Recording
     // ─────────────────────────────────────────────────────────────────────────────
 
-    /** Applies the assignment and records the run and every conflict it left. */
+    /** The outcomes whose run wrote the timetable now on the Event rows. */
+    public static final List<JobEnum.JobStatus> WROTE_TIMETABLE =
+            List.of(JobEnum.JobStatus.SUCCEEDED, JobEnum.JobStatus.CANCELLED);
+
+    /**
+     * Records the job as queued and takes the period's database lock.
+     *
+     * @throws org.springframework.dao.DataIntegrityViolationException if another job already holds
+     *         the period — the unique {@code activePeriodLock} refused it
+     */
+    @Transactional
+    public void recordQueued(GenerationJob job) {
+        TimetableGeneration generation = new TimetableGeneration();
+        generation.setSchool(schoolRepository.getReferenceById(job.getSchoolId()));
+        generation.setAcademicPeriod(academicPeriodRepository.getReferenceById(job.getAcademicPeriodId()));
+        generation.setJobId(job.getJobId());
+        generation.setGenerationStatus(JobEnum.JobStatus.QUEUED);
+        generation.setSubmittedAt(job.getSubmittedAt());
+        generation.setActivePeriodLock(job.getAcademicPeriodId());
+        generationRepository.saveAndFlush(generation);
+    }
+
+    /** The job holding the period's database lock, if any. */
+    @Transactional(readOnly = true)
+    public Optional<UUID> activeJobId(UUID academicPeriodId) {
+        return generationRepository.findFirstByActivePeriodLock(academicPeriodId).map(TimetableGeneration::getJobId);
+    }
+
+    @Transactional
+    public void recordRunning(GenerationJob job) {
+        TimetableGeneration generation = rowFor(job);
+        generation.setGenerationStatus(JobEnum.JobStatus.RUNNING);
+        generation.setStartedAt(job.getStartedAt());
+        generationRepository.save(generation);
+    }
+
+    /** A job cancelled before it ran: nothing on the Event rows changed. Frees the period. */
+    @Transactional
+    public void recordCancelledBeforeStart(GenerationJob job) {
+        TimetableGeneration generation = finish(rowFor(job), job, JobEnum.JobStatus.CANCELLED);
+        generation.setFailureMessage("Cancelled before it started; the timetable was not changed.");
+        generationRepository.save(generation);
+    }
+
+    /**
+     * Applies the assignment and records the run and every conflict it left. A run stopped on
+     * request is recorded as CANCELLED, but is otherwise the same: its best timetable is kept.
+     */
     @Transactional
     public TimetableGeneration recordSuccess(GenerationJob job, TimetableServiceImpl.SolveOutcome outcome) {
         UUID schoolId = job.getSchoolId();
@@ -73,8 +121,11 @@ public class TimetableConflictServiceImpl {
         Map<UUID, Event> eventById = events.stream().collect(Collectors.toMap(Event::getId, Function.identity()));
         Map<UUID, List<Section>> relatedByMain = timetableService.relatedByMain(schoolId, periodId);
 
-        TimetableGeneration generation = newGeneration(job, JobEnum.JobStatus.SUCCEEDED);
+        TimetableGeneration generation = finish(rowFor(job), job,
+                result.stoppedBecause() == SolverResult.StopReason.CANCELLED
+                        ? JobEnum.JobStatus.CANCELLED : JobEnum.JobStatus.SUCCEEDED);
         generation.setFeasible(result.isFeasible());
+        generation.setScore(result.cost() != null ? result.cost().total() : null);
         generation.setStopReason(result.stoppedBecause() != null ? result.stoppedBecause().name() : null);
         generation.setTotalEvents(events.size());
         generation.setScheduledEvents((int) events.stream().filter(e -> e.getEventTimeslot() != null).count());
@@ -106,20 +157,29 @@ public class TimetableConflictServiceImpl {
     /** Records a run that produced no timetable. Nothing on the Event rows changed because of it. */
     @Transactional
     public void recordFailure(GenerationJob job, String message) {
-        TimetableGeneration generation = newGeneration(job, JobEnum.JobStatus.FAILED);
+        TimetableGeneration generation = finish(rowFor(job), job, JobEnum.JobStatus.FAILED);
         generation.setFailureMessage(message);
         generationRepository.save(generation);
     }
 
-    private TimetableGeneration newGeneration(GenerationJob job, JobEnum.JobStatus status) {
-        TimetableGeneration generation = new TimetableGeneration();
-        generation.setSchool(schoolRepository.getReferenceById(job.getSchoolId()));
-        generation.setAcademicPeriod(academicPeriodRepository.getReferenceById(job.getAcademicPeriodId()));
-        generation.setJobId(job.getJobId());
+    /** The job's row, written when it was queued; a new one if it has none. */
+    private TimetableGeneration rowFor(GenerationJob job) {
+        return generationRepository.findFirstByJobId(job.getJobId()).orElseGet(() -> {
+            TimetableGeneration generation = new TimetableGeneration();
+            generation.setSchool(schoolRepository.getReferenceById(job.getSchoolId()));
+            generation.setAcademicPeriod(academicPeriodRepository.getReferenceById(job.getAcademicPeriodId()));
+            generation.setJobId(job.getJobId());
+            generation.setSubmittedAt(job.getSubmittedAt());
+            return generation;
+        });
+    }
+
+    /** Marks the row finished with this outcome and frees the period. */
+    private TimetableGeneration finish(TimetableGeneration generation, GenerationJob job, JobEnum.JobStatus status) {
         generation.setGenerationStatus(status);
-        generation.setSubmittedAt(job.getSubmittedAt());
-        generation.setStartedAt(job.getStartedAt());
+        if (generation.getStartedAt() == null) generation.setStartedAt(job.getStartedAt());
         generation.setFinishedAt(Instant.now(clock));
+        generation.setActivePeriodLock(null);
         return generation;
     }
 
@@ -346,10 +406,11 @@ public class TimetableConflictServiceImpl {
         return response;
     }
 
+    /** The run that wrote the period's current timetable: the latest finished or cancelled mid-run. */
     public Optional<TimetableGeneration> latestSuccessful(UUID schoolId, UUID academicPeriodId) {
         return generationRepository
-                .findFirstBySchool_IdAndAcademicPeriod_IdAndGenerationStatusAndIsDeletedFalseOrderByFinishedAtDesc(
-                        schoolId, academicPeriodId, JobEnum.JobStatus.SUCCEEDED);
+                .findFirstBySchool_IdAndAcademicPeriod_IdAndGenerationStatusInAndTotalEventsIsNotNullAndIsDeletedFalseOrderByFinishedAtDesc(
+                        schoolId, academicPeriodId, WROTE_TIMETABLE);
     }
 
     /** A generation's conflicts in reading order: by type, then day, then start time. */
@@ -364,7 +425,14 @@ public class TimetableConflictServiceImpl {
         return conflicts;
     }
 
-    /** A finished run by job id, for when the in-memory job record is gone after a restart. */
+    /** The period's most recent job, for when the in-memory record is gone after a restart. */
+    @Transactional(readOnly = true)
+    public Optional<TimetableGeneration> findLatestByPeriod(UUID schoolId, UUID academicPeriodId) {
+        return generationRepository.findFirstBySchool_IdAndAcademicPeriod_IdAndIsDeletedFalseOrderBySubmittedAtDesc(
+                schoolId, academicPeriodId);
+    }
+
+    /** A job by id, for when the in-memory job record is gone after a restart. */
     @Transactional(readOnly = true)
     public Optional<TimetableGeneration> findByJobId(UUID schoolId, UUID jobId) {
         return generationRepository.findFirstBySchool_IdAndJobIdAndIsDeletedFalse(schoolId, jobId);
@@ -378,7 +446,18 @@ public class TimetableConflictServiceImpl {
                 g.getFinishedAt() != null ? g.getFinishedAt().toString() : null,
                 g.getFeasible(), g.getStopReason(), g.getTotalEvents(), g.getScheduledEvents(),
                 g.getRoomClashes(), g.getLecturerClashes(), g.getStudentClashes(),
-                g.getUnassignedEvents(), g.getUnschedulableEvents());
+                g.getUnassignedEvents(), g.getUnschedulableEvents(), score(g));
+    }
+
+    /** The score recorded on a finished run; null for one that wrote no timetable, or predates scores. */
+    public static TimetableScoreDTO score(TimetableGeneration g) {
+        if (g.getScore() == null) return null;
+        return TimetableScoreDTO.of(g.getScore(), nz(g.getUnassignedEvents()), nz(g.getRoomClashes()),
+                nz(g.getLecturerClashes()) + nz(g.getStudentClashes()));
+    }
+
+    private static int nz(Integer value) {
+        return value != null ? value : 0;
     }
 
     private static TimetableConflictDTO toDto(TimetableConflict c) {

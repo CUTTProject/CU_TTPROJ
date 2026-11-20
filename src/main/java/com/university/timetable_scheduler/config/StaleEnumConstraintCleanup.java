@@ -25,7 +25,11 @@ public class StaleEnumConstraintCleanup implements ApplicationRunner {
 
     /** Table and constraint, as Hibernate named them on PostgreSQL. */
     static final List<String[]> STALE_CONSTRAINTS = List.<String[]>of(
-            new String[]{"activity", "activity_activity_type_check"});
+            new String[]{"activity", "activity_activity_type_check"},
+            // generationStatus is still an enum, but its check predates CANCELLED, and ddl-auto
+            // never widens a check. Dropped rather than rewritten: the enum mapping already
+            // refuses unknown values.
+            new String[]{"timetable_generation", "timetable_generation_generation_status_check"});
 
     private final JdbcTemplate jdbcTemplate;
 

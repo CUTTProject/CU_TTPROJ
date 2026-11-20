@@ -18,5 +18,7 @@ public record TimetableGenerationDTO(
         Integer lecturerClashes,
         Integer studentClashes,
         Integer unassignedEvents,
-        Integer unschedulableEvents) {
+        Integer unschedulableEvents,
+        /** Lower is better; 0 is clash-free. Null for a run that wrote no timetable. */
+        TimetableScoreDTO score) {
 }

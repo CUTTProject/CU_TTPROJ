@@ -5,15 +5,13 @@ import com.university.timetable_scheduler.dto.request.timetable.DownloadTimetabl
 import com.university.timetable_scheduler.dto.request.timetable.GenerateTimetableRequest;
 import com.university.timetable_scheduler.dto.request.timetable.ReadTimetableConflictRequest;
 import com.university.timetable_scheduler.dto.response.timetable.ReadTimetableConflictResponse;
-import com.university.timetable_scheduler.entity.TimetableGeneration;
 import com.university.timetable_scheduler.dto.response.timetable.GenerateTimetableAcceptedResponse;
 import com.university.timetable_scheduler.dto.response.timetable.TimetableJobStatusResponse;
 import com.university.timetable_scheduler.generation.GenerationJob;
-import com.university.timetable_scheduler.generation.GenerationJobRegistry;
 import com.university.timetable_scheduler.generation.TimetableGenerationRunner;
+import com.university.timetable_scheduler.service.impl.GenerationJobServiceImpl;
 import com.university.timetable_scheduler.service.impl.TimetableConflictServiceImpl;
 import com.university.timetable_scheduler.service.impl.TimetableServiceImpl;
-import com.university.timetable_scheduler.tenant.TenantContext;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
@@ -21,7 +19,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
 import java.nio.charset.StandardCharsets;
@@ -34,11 +31,13 @@ public class TimetableController {
 
     private final TimetableServiceImpl timetableService;
     private final TimetableGenerationRunner generationRunner;
-    private final GenerationJobRegistry jobRegistry;
     private final TimetableConflictServiceImpl conflictService;
+    private final GenerationJobServiceImpl jobService;
 
-    @Operation(summary = "Queue a timetable generation. Returns a job id immediately; "
-            + "the finished timetable is delivered to the school's webhook.")
+    @Operation(summary = "Queue a timetable generation. Returns a job id immediately (202). A rough, "
+            + "unoptimised timetable is saved within seconds and can be downloaded from downloadUrl; it "
+            + "improves until the job finishes, and the final one is also delivered to the school's webhook. "
+            + "Only one job can be queued or running per academic period (409 otherwise).")
     @PostMapping("generate")
     public ResponseEntity<GenerateTimetableAcceptedResponse> generateTimetable(
             @Valid @ModelAttribute GenerateTimetableRequest generateTimetableRequest) {
@@ -50,70 +49,28 @@ public class TimetableController {
         data.setStatus(job.getStatus().name());
         data.setAcademicPeriodId(job.getAcademicPeriodId());
         data.setWebhookConfigured(job.isWebhookConfigured());
-        data.setStatusUrl("/api/time-table/generate/" + job.getJobId());
+        data.setStatusUrl(GenerationJobServiceImpl.jobUrl(job.getJobId()));
+        data.setProgressUrl(GenerationJobServiceImpl.progressUrl(job.getJobId()));
+        data.setCancelUrl(GenerationJobServiceImpl.cancelUrl(job.getJobId()));
+        data.setDownloadUrl(GenerationJobServiceImpl.downloadUrl(job.getAcademicPeriodId()));
 
         GenerateTimetableAcceptedResponse response = new GenerateTimetableAcceptedResponse();
         response.setData(data);
         response.setResponseCode(HttpStatus.ACCEPTED.toString());
-        response.setResponseMessage(job.isWebhookConfigured()
-                ? "Generation queued. The timetable will be delivered to your webhook."
-                : "Generation queued. No webhook is configured, so poll the status url.");
+        response.setResponseMessage("Generation queued. A rough timetable will be downloadable from downloadUrl "
+                + "within seconds of the job starting (progressUrl shows timetableAvailable), improving until "
+                + "it finishes" + (job.isWebhookConfigured()
+                        ? "; the final timetable will also be delivered to your webhook."
+                        : ". No webhook is configured, so poll progressUrl for the end."));
         return ResponseEntity.accepted().body(response);
     }
 
-    @Operation(summary = "Check on a queued generation.")
+    @Operation(summary = "Deprecated: use GET /api/jobs/{jobId}. Kept so existing clients keep working.",
+            deprecated = true)
+    @Deprecated
     @GetMapping("generate/{jobId}")
     public TimetableJobStatusResponse getGenerationStatus(@PathVariable UUID jobId) {
-        GenerationJob job = jobRegistry.find(jobId, TenantContext.getSchoolId()).orElse(null);
-        if (job == null) {
-            // The in-memory record is gone after a restart, but a finished run was recorded.
-            return conflictService.findByJobId(TenantContext.getSchoolId(), jobId)
-                    .map(TimetableController::statusFromRecord)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                            "Unknown job. A job that was still running when the server restarted is not "
-                                    + "recorded; a timetable that was generated is still persisted and can be "
-                                    + "read from GET /api/time-table/download/pdf."));
-        }
-
-        TimetableJobStatusResponse.Data data = new TimetableJobStatusResponse.Data();
-        data.setJobId(job.getJobId());
-        data.setStatus(job.getStatus().name());
-        data.setAcademicPeriodId(job.getAcademicPeriodId());
-        data.setSubmittedAt(job.getSubmittedAt() != null ? job.getSubmittedAt().toString() : null);
-        data.setStartedAt(job.getStartedAt() != null ? job.getStartedAt().toString() : null);
-        data.setFinishedAt(job.getFinishedAt() != null ? job.getFinishedAt().toString() : null);
-        data.setWebhookConfigured(job.isWebhookConfigured());
-        data.setTotalEvents(job.getTotalEvents());
-        data.setScheduledEvents(job.getScheduledEvents());
-        data.setFeasible(job.getFeasible());
-        data.setStopReason(job.getStopReason());
-        data.setFailureMessage(job.getFailureMessage());
-        data.setSplitDecisions(job.getSplitDecisions());
-
-        TimetableJobStatusResponse response = new TimetableJobStatusResponse();
-        response.setData(data);
-        return response;
-    }
-
-    /** A finished run read back from the database. Split decisions are not kept, so they are empty. */
-    private static TimetableJobStatusResponse statusFromRecord(TimetableGeneration g) {
-        TimetableJobStatusResponse.Data data = new TimetableJobStatusResponse.Data();
-        data.setJobId(g.getJobId());
-        data.setStatus(g.getGenerationStatus() != null ? g.getGenerationStatus().name() : null);
-        data.setAcademicPeriodId(g.getAcademicPeriod() != null ? g.getAcademicPeriod().getId() : null);
-        data.setSubmittedAt(g.getSubmittedAt() != null ? g.getSubmittedAt().toString() : null);
-        data.setStartedAt(g.getStartedAt() != null ? g.getStartedAt().toString() : null);
-        data.setFinishedAt(g.getFinishedAt() != null ? g.getFinishedAt().toString() : null);
-        data.setTotalEvents(g.getTotalEvents());
-        data.setScheduledEvents(g.getScheduledEvents());
-        data.setFeasible(g.getFeasible());
-        data.setStopReason(g.getStopReason());
-        data.setFailureMessage(g.getFailureMessage());
-        data.setSplitDecisions(java.util.List.of());
-
-        TimetableJobStatusResponse response = new TimetableJobStatusResponse();
-        response.setData(data);
-        return response;
+        return jobService.read(jobId);
     }
 
     @Operation(summary = "The conflicts left in the latest generated timetable for an academic period: "

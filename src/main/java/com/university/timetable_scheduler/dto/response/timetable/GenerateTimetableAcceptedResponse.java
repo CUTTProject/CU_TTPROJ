@@ -28,5 +28,12 @@ public class GenerateTimetableAcceptedResponse extends BaseResponse {
         private boolean webhookConfigured;
 
         private String statusUrl;
+        private String progressUrl;
+        private String cancelUrl;
+        /**
+         * The period's timetable PDF. A rough, unoptimised timetable is saved within seconds of the
+         * job starting (progress shows timetableAvailable), then improves until the job finishes.
+         */
+        private String downloadUrl;
     }
 }

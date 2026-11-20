@@ -2,6 +2,7 @@ package com.university.timetable_scheduler.webhook.payload;
 
 import com.university.timetable_scheduler.dto.response.timetable.SplitDecisionDTO;
 import com.university.timetable_scheduler.dto.response.timetable.TimetableEntryDTO;
+import com.university.timetable_scheduler.dto.response.timetable.TimetableScoreDTO;
 import com.university.timetable_scheduler.dto.response.timetable.UnassignedEventDTO;
 
 import java.util.List;
@@ -32,5 +33,7 @@ public record GeneratedTimetablePayload(
         /** How each split=maybe section was planned this run. */
         List<SplitDecisionDTO> splitDecisions,
         /** Events left without a time, each with the reason. */
-        List<UnassignedEventDTO> unassigned) {
+        List<UnassignedEventDTO> unassigned,
+        /** The timetable's score: lower is better, 0 is clash-free. */
+        TimetableScoreDTO score) {
 }

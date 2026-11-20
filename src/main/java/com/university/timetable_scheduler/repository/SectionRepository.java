@@ -13,6 +13,15 @@ import java.util.UUID;
 @Repository
 public interface SectionRepository extends TenantAwareRepository<Section> {
 
+    /** Number of live sections in one academic period, without loading them. */
+    @Query("""
+        SELECT COUNT(s) FROM Section s
+        WHERE s.school.id = :schoolId
+          AND (s.isDeleted IS NULL OR s.isDeleted = false)
+          AND s.sectionAcademicPeriod.id = :academicPeriodId
+    """)
+    long countLiveByAcademicPeriod(@Param("schoolId") UUID schoolId, @Param("academicPeriodId") UUID academicPeriodId);
+
     @Query("""
         SELECT s FROM Section s
         WHERE s.school.id = :schoolId

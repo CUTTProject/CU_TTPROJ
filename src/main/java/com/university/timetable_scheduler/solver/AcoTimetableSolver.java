@@ -22,8 +22,12 @@ import java.util.Random;
  *   if stagnating, flatten τ and start exploring again      (MMAS restart)
  * </pre>
  *
- * <p>Stops at cost 0 (provably feasible) or Time_Limit, and always returns the best solution ever
- * seen — {@code globalBest} is only replaced by something strictly better.
+ * <p>Before the first iteration one ant builds an unpolished timetable and hands it to the
+ * {@link SolverMonitor}, so a usable (if clash-heavy) timetable exists within seconds.
+ *
+ * <p>Stops at cost 0 (provably feasible), Time_Limit, or when the monitor cancels, and always
+ * returns the best solution ever seen — {@code globalBest} is only replaced by something strictly
+ * better.
  *
  * <p>Single-threaded by design: deterministic under a fixed seed, which is worth more than the
  * speedup for debugging and demos.
@@ -35,11 +39,17 @@ public final class AcoTimetableSolver {
     private final CspModel model;
     private final SolverParameters params;
     private final Random random;
+    private final SolverMonitor monitor;
 
     public AcoTimetableSolver(CspModel model, SolverParameters params, Random random) {
+        this(model, params, random, SolverMonitor.NONE);
+    }
+
+    public AcoTimetableSolver(CspModel model, SolverParameters params, Random random, SolverMonitor monitor) {
         this.model = model;
         this.params = params;
         this.random = random;
+        this.monitor = monitor;
     }
 
     public SolverResult solve() {
@@ -70,10 +80,23 @@ public final class AcoTimetableSolver {
 
         int iteration = 0;
         int iterationsSinceImprovement = 0;
+        int restarts = 0;
 
         logStart();
 
+        // ── Rough first timetable: one ant, no polish ───────────────────────────────────
+        // Not the start of globalBest: elitism and τmax are tuned to polished solutions. It is only
+        // the fallback when the run ends before any iteration finishes.
+        ConflictCounter initialCounter = builder.build();
+        Solution initial = initialCounter.solution().copy();
+        SolutionCost initialCost = initialCounter.cost();
+        monitor.onInitialSolution(initial.copy(), initialCost, initialCounter.breakdown());
+
         while (System.nanoTime() < deadlineNanos) {
+            if (monitor.isCancelled()) {
+                stopReason = SolverResult.StopReason.CANCELLED;
+                break;
+            }
             iteration++;
 
             // ── Ants: construct, then polish ────────────────────────────────────────────
@@ -81,17 +104,26 @@ public final class AcoTimetableSolver {
             SolutionCost iterationBestCost = null;
 
             for (int ant = 0; ant < params.getAnts() && System.nanoTime() < deadlineNanos; ant++) {
+                if (monitor.isCancelled()) break;
                 ConflictCounter counter = builder.build();
-                SolutionCost cost = localSearch.improve(counter, deadlineNanos);
+                SolutionCost cost = localSearch.improve(counter, deadlineNanos, monitor::isCancelled);
 
                 if (cost.isBetterThan(iterationBestCost)) {
                     iterationBestCost = cost;
                     iterationBest = counter.solution().copy();
                 }
+                monitor.onAntFinished(iteration, ant + 1);
             }
 
+            // A cancelled iteration still offers its best ant: it was fully built and polished
+            // as far as it got, so it is a valid timetable and may beat the global best.
+            boolean cancelled = monitor.isCancelled();
+
             // Deadline hit mid-iteration before any ant finished — nothing to learn from.
-            if (iterationBest == null) break;
+            if (iterationBest == null) {
+                if (cancelled) stopReason = SolverResult.StopReason.CANCELLED;
+                break;
+            }
 
             // ── Elitism: the global best is only ever replaced by something strictly better ──
             if (iterationBestCost.isBetterThan(globalBestCost)) {
@@ -102,12 +134,20 @@ public final class AcoTimetableSolver {
                 // τmax is defined in terms of the incumbent's cost, so retune whenever it moves.
                 pheromones.recalculateBounds(globalBestCost.total());
                 logImprovement(iteration, globalBestCost);
+                monitor.onImprovement(iteration, globalBest.copy(), globalBestCost,
+                        new ConflictCounter(model, globalBest.copy()).breakdown());
             } else {
                 iterationsSinceImprovement++;
             }
 
             if (globalBestCost.isFeasible()) {
                 stopReason = SolverResult.StopReason.FEASIBLE_SOLUTION_FOUND;
+                monitor.onIterationFinished(iteration, iterationsSinceImprovement, restarts);
+                break;
+            }
+            if (cancelled) {
+                stopReason = SolverResult.StopReason.CANCELLED;
+                monitor.onIterationFinished(iteration, iterationsSinceImprovement, restarts);
                 break;
             }
 
@@ -124,15 +164,18 @@ public final class AcoTimetableSolver {
                         + "(global best is kept)", iterationsSinceImprovement);
                 pheromones.reinitialise();
                 iterationsSinceImprovement = 0;
+                restarts++;
             }
 
             logProgress(iteration, iterationBestCost, globalBestCost);
+            monitor.onIterationFinished(iteration, iterationsSinceImprovement, restarts);
         }
 
-        // Nothing usable at all (e.g. deadline of zero) — hand back an empty assignment.
+        // No iteration finished (deadline of zero, or cancelled at once): the rough timetable is
+        // still better than nothing, and is what the monitor was already shown.
         if (globalBest == null) {
-            globalBest = Solution.empty(model.eventCount());
-            globalBestCost = new ConflictCounter(model, globalBest).cost();
+            globalBest = initial;
+            globalBestCost = initialCost;
         }
 
         ConflictCounter finalCounter = new ConflictCounter(model, globalBest.copy());
