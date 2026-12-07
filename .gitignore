@@ -39,3 +39,8 @@ build/
 
 /docs
 .DS_Store
+
+### Local data archive — not part of the app
+/Archive/
+/new-endpoints.pdf
+/timetable.pdf

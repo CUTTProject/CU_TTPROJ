@@ -1,0 +1,32 @@
+# Railway config-as-code — https://docs.railway.com/reference/config-as-code
+#
+# Settings here override the dashboard. Environment variables are NOT set here
+# (secrets don't belong in the repo) — add them on the service's Variables tab:
+#
+#   DB_HOST=${{Postgres.PGHOST}}
+#   DB_PORT=${{Postgres.PGPORT}}
+#   DB_NAME=${{Postgres.PGDATABASE}}
+#   DB_USERNAME=${{Postgres.PGUSER}}
+#   DB_PASSWORD=${{Postgres.PGPASSWORD}}
+#   JWT_SECRET=<openssl rand -base64 48>
+#   SPRING_JPA_SHOW_SQL=false
+#   TIMETABLE_SOLVER_VERBOSE=false
+#   TESTING_RESET_ENABLED=false        # defaults to true — leave it on and any account can wipe its data
+#   WEBHOOK_ALLOW_PRIVATE_HOSTS=false
+#
+# Do NOT use Railway's DATABASE_URL as DB_URL: it is postgresql://user:pass@host/db,
+# not a jdbc: URL, and the app fails to start with it. The parts above avoid that.
+# PGHOST is the private-network host, so no ?sslmode= is needed.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+# /actuator/health pings the database, so a deploy that cannot reach Postgres
+# fails here instead of going live looking healthy.
+healthcheckPath = "/actuator/health"
+# Spring Boot + Hibernate schema update can take a while on a small instance.
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
