@@ -12,6 +12,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.util.stream.Collectors;
 
@@ -90,6 +91,19 @@ public class GlobalExceptionHandler {
         response.setResponseMessage("The request conflicts with existing data "
                 + "(a duplicate value, or a reference to a missing record).");
         return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+    }
+
+    // Without this, an oversized upload fell through to the catch-all below and answered 500.
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<BaseResponse> handleMaxUploadSize(
+            MaxUploadSizeExceededException ex, HttpServletRequest request) {
+
+        BaseResponse response = new BaseResponse();
+        response.setResponseCode(HttpStatus.PAYLOAD_TOO_LARGE.toString());
+        response.setError(true);
+        response.setPath(request.getRequestURI());
+        response.setResponseMessage("The file is too large. The maximum upload size is 20MB.");
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(response);
     }
 
     @ExceptionHandler(Exception.class)
