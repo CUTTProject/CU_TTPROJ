@@ -24,8 +24,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * The onboarding guide: every bulk upload in {@link BulkDataset} order, the academic period the
- * per-period uploads need, and generation last. CSV columns are read off the upload row classes,
+ * The onboarding guide: the academic period first, since everything is set up for one; then every
+ * bulk upload in {@link BulkDataset} order, each into that period; a review of what the period
+ * selects; and generation last. CSV columns are read off the upload row classes,
  * so the guide cannot drift from what the uploads accept.
  */
 @Service
@@ -33,6 +34,8 @@ public class OnboardingServiceImpl implements OnboardingService {
 
     static final String ACADEMIC_PERIOD = "ACADEMIC_PERIOD";
     static final String GENERATE_TIMETABLE = "GENERATE_TIMETABLE";
+    static final String PERIOD_SELECTION = "PERIOD_SELECTION";
+    private static final List<String> NEEDS_PERIOD = List.of(ACADEMIC_PERIOD);
 
     /** One step of the guide, before the school's progress is known. */
     private record StepDefinition(String key, BulkDataset dataset, String title, String description,
@@ -48,6 +51,12 @@ public class OnboardingServiceImpl implements OnboardingService {
                                  StudentRepository studentRepository, AcademicPeriodRepository academicPeriodRepository,
                                  SectionRepository sectionRepository, EnrollmentRepository enrollmentRepository) {
         this.definitions = List.of(
+                new StepDefinition(ACADEMIC_PERIOD, null, "Create an academic period",
+                        "Everything is set up for an academic period, so create it first and use its id as "
+                                + "academicPeriodId in every step below. A new period starts with every record "
+                                + "already in the school's base. Uploading into it adds the records the base "
+                                + "lacks, updates the rest, and selects them all for the period.",
+                        "POST", "/api/academic-periods/create", null, null, List.of(), academicPeriodRepository),
                 upload(BulkDataset.DEPARTMENTS, "Upload departments",
                         "Everything else belongs to a department. Leave departmentHeadStaffNumber blank on the "
                                 + "first upload, since lecturers do not exist yet, and re-upload once they do.",
@@ -79,10 +88,16 @@ public class OnboardingServiceImpl implements OnboardingService {
                                 + "without programmes.",
                         "/api/students", BulkUploadStudentArrayRequest.Row.class,
                         List.of(BulkDataset.PROGRAMS.name()), studentRepository),
-                new StepDefinition(ACADEMIC_PERIOD, null, "Create an academic period",
-                        "Sections and enrollments are uploaded into one academic period. Create it, and use "
-                                + "its id as academicPeriodId in the next steps.",
-                        "POST", "/api/academic-periods/create", null, null, List.of(), academicPeriodRepository),
+                new StepDefinition(PERIOD_SELECTION, null, "Review what the period uses",
+                        "Everything uploaded above is selected for the period, along with anything already in "
+                                + "the school's base. Generation uses only what the period selects. For each of "
+                                + "departments, lecturers, rooms, courses, programs, program-courses, students and "
+                                + "timeslots: GET /api/{type}/period lists what the period uses, "
+                                + "GET /api/{type}/period/available what the base has that it does not, and POST "
+                                + "/api/{type}/period/add or /remove (body: academicPeriodId and ids) changes it. "
+                                + "Optional: skip it to use everything.",
+                        "GET", "/api/{type}/period?academicPeriodId={academicPeriodId}", null, null,
+                        NEEDS_PERIOD, null),
                 upload(BulkDataset.SECTIONS, "Upload sections",
                         "One row per section, giving its total weekly duration and, optionally, its units "
                                 + "(blank uses the course's). Events are made from it: split=yes divides a "
@@ -107,14 +122,23 @@ public class OnboardingServiceImpl implements OnboardingService {
                         List.of(BulkDataset.SECTIONS.name(), BulkDataset.ENROLLMENTS.name()), null));
     }
 
-    /** A bulk upload step. The per-period datasets take the period as a query parameter. */
+    /**
+     * A bulk upload step, into the academic period: every upload depends on it and takes it as a query
+     * parameter. Sections and enrollments must name a period; for the rest it also selects what is
+     * uploaded. Their JSON forms carry it as the CSV ones do, except sections and enrollments, whose
+     * request body holds it.
+     */
     private static StepDefinition upload(BulkDataset dataset, String title, String description, String basePath,
                                          Class<?> rowType, List<String> dependsOn,
                                          TenantAwareRepository<?> countedIn) {
-        boolean perPeriod = dataset == BulkDataset.SECTIONS || dataset == BulkDataset.ENROLLMENTS;
-        String endpoint = basePath + "/bulk-upload" + (perPeriod ? "?academicPeriodId={academicPeriodId}" : "");
-        return new StepDefinition(dataset.name(), dataset, title, description, "POST", endpoint,
-                basePath + "/bulk-upload/array", rowType, dependsOn, countedIn);
+        boolean periodInBody = dataset == BulkDataset.SECTIONS || dataset == BulkDataset.ENROLLMENTS;
+        String period = "?academicPeriodId={academicPeriodId}";
+        List<String> needs = new ArrayList<>(NEEDS_PERIOD);
+        dependsOn.stream().filter(key -> !needs.contains(key)).forEach(needs::add);
+        return new StepDefinition(dataset.name(), dataset, title, description, "POST",
+                basePath + "/bulk-upload" + period,
+                basePath + "/bulk-upload/array" + (periodInBody ? "" : period), rowType, List.copyOf(needs),
+                countedIn);
     }
 
     @Override

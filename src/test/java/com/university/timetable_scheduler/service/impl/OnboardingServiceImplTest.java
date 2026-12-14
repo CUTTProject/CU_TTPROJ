@@ -41,13 +41,14 @@ class OnboardingServiceImplTest {
     }
 
     @Test
-    @DisplayName("every dataset appears in upload order, with the period before sections and generation last")
+    @DisplayName("the period first, every dataset in upload order, the selection review before sections, generation last")
     void listsStepsInOrder() {
         OnboardingGuideResponse.Data data = guide();
 
         List<String> expected = new ArrayList<>();
+        expected.add(OnboardingServiceImpl.ACADEMIC_PERIOD);
         for (BulkDataset dataset : BulkDataset.values()) {
-            if (dataset == BulkDataset.SECTIONS) expected.add(OnboardingServiceImpl.ACADEMIC_PERIOD);
+            if (dataset == BulkDataset.SECTIONS) expected.add(OnboardingServiceImpl.PERIOD_SELECTION);
             expected.add(dataset.name());
         }
         expected.add(OnboardingServiceImpl.GENERATE_TIMETABLE);
@@ -82,8 +83,26 @@ class OnboardingServiceImplTest {
     }
 
     @Test
+    @DisplayName("every upload goes into the academic period and needs it first")
+    void uploadsGoIntoThePeriod() {
+        OnboardingGuideResponse.Data data = guide();
+
+        for (BulkDataset dataset : BulkDataset.values()) {
+            OnboardingGuideResponse.Step upload = step(data, dataset.name());
+            assertThat(upload.getEndpoint()).as(dataset.name()).endsWith("/bulk-upload?academicPeriodId={academicPeriodId}");
+            assertThat(upload.getDependsOn()).as(dataset.name()).contains(OnboardingServiceImpl.ACADEMIC_PERIOD);
+        }
+        assertThat(step(data, "ROOMS").getArrayEndpoint())
+                .isEqualTo("/api/rooms/bulk-upload/array?academicPeriodId={academicPeriodId}");
+        assertThat(step(data, "SECTIONS").getArrayEndpoint()).isEqualTo("/api/sections/bulk-upload/array");
+        assertThat(step(data, OnboardingServiceImpl.PERIOD_SELECTION).getCompleted())
+                .as("optional, so never counted").isNull();
+    }
+
+    @Test
     @DisplayName("progress follows the school's counts: done, ready and the next step")
     void tracksProgress() {
+        when(periods.countLiveBySchoolId(schoolId)).thenReturn(1L);
         when(departments.countLiveBySchoolId(schoolId)).thenReturn(5L);
         when(lecturers.countLiveBySchoolId(schoolId)).thenReturn(55L);
 
@@ -94,7 +113,7 @@ class OnboardingServiceImplTest {
         assertThat(step(data, "ROOMS").getCompleted()).isFalse();
         assertThat(step(data, "COURSES").isReady()).isTrue();
         assertThat(step(data, "CURRICULUM").isReady()).isFalse();
-        assertThat(data.getCompletedSteps()).isEqualTo(2);
+        assertThat(data.getCompletedSteps()).isEqualTo(3);
         assertThat(data.getNextStep()).isEqualTo(step(data, "ROOMS").getStep());
 
         OnboardingGuideResponse.Step generate = step(data, OnboardingServiceImpl.GENERATE_TIMETABLE);
@@ -111,7 +130,8 @@ class OnboardingServiceImplTest {
         OnboardingGuideResponse.Data data = guide();
 
         assertThat(data.getNextStep()).isEqualTo(data.getTotalSteps());
-        assertThat(data.getCompletedSteps()).isEqualTo(data.getTotalSteps() - 1);
+        // Generation and the optional selection review are never counted as done.
+        assertThat(data.getCompletedSteps()).isEqualTo(data.getTotalSteps() - 2);
         assertThat(step(data, OnboardingServiceImpl.GENERATE_TIMETABLE).isReady()).isTrue();
     }
 }

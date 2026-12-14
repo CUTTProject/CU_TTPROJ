@@ -12,8 +12,9 @@ import org.springframework.web.bind.annotation.*;
 public class OnboardingController {
     private final OnboardingServiceImpl onboardingService;
 
-    @Operation(summary = "The steps to set a school up, in order: each bulk upload with its endpoint, CSV "
-            + "columns and dependencies, then creating an academic period and generating the timetable. "
+    @Operation(summary = "The steps to set a school up, in order: creating an academic period, each bulk "
+            + "upload into it with its endpoint, CSV columns and dependencies, reviewing what the period uses, "
+            + "and generating the timetable. "
             + "Each step says whether the caller's school has done it and whether it is ready to do.")
     @GetMapping("/guide")
     public OnboardingGuideResponse readGuide() {
