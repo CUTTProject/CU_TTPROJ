@@ -27,4 +27,12 @@ public class ProgramResponse {
 
     /** Live students currently attached to this programme. Derived, never stored. */
     private long studentCount;
+
+    /**
+     * True when the record is no longer live in the base: deleted, or replaced by a newer version
+     * ({@code supersededById}). Only academic-period selections list such records.
+     */
+    private Boolean isDeleted;
+    /** The newer version that replaced this record, if one did. */
+    private UUID supersededById;
 }

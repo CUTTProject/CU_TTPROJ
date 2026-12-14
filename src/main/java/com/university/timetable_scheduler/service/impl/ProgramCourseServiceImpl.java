@@ -8,6 +8,7 @@ import com.university.timetable_scheduler.bulk.BulkValues;
 import com.university.timetable_scheduler.dto.request.programcourse.*;
 import com.university.timetable_scheduler.dto.response.bulk.BulkUploadResponse;
 import com.university.timetable_scheduler.dto.response.programcourse.*;
+import com.university.timetable_scheduler.entity.AcademicPeriod;
 import com.university.timetable_scheduler.entity.Course;
 import com.university.timetable_scheduler.entity.Program;
 import com.university.timetable_scheduler.entity.ProgramCourse;
@@ -17,7 +18,10 @@ import com.university.timetable_scheduler.repository.CourseRepository;
 import com.university.timetable_scheduler.repository.ProgramCourseRepository;
 import com.university.timetable_scheduler.repository.ProgramRepository;
 import com.university.timetable_scheduler.repository.SchoolRepository;
+import com.university.timetable_scheduler.selection.PeriodUploadSupport;
+import com.university.timetable_scheduler.selection.VersioningService;
 import com.university.timetable_scheduler.service.ProgramCourseService;
+import com.university.timetable_scheduler.status.AcademicPeriodSelectionEnum.SelectionType;
 import com.university.timetable_scheduler.status.BulkUploadEnum;
 import com.university.timetable_scheduler.status.CourseEnum;
 import com.university.timetable_scheduler.status.ProgramCourseEnum;
@@ -45,6 +49,7 @@ public class ProgramCourseServiceImpl implements ProgramCourseService {
     private final SchoolRepository schoolRepository;
     private final ProgramCourseMapper programCourseMapper;
     private final BulkUploadSupport bulkUploadSupport;
+    private final PeriodUploadSupport periodUploads;
 
     private School currentSchool() {
         return schoolRepository.findLiveById(TenantContext.getSchoolId())
@@ -97,21 +102,27 @@ public class ProgramCourseServiceImpl implements ProgramCourseService {
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadProgramCourses(MultipartFile file, boolean dryRun) {
+    public BulkUploadResponse bulkUploadProgramCourses(MultipartFile file, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importCsv(file, BulkUploadProgramCourseArrayRequest.Row.class,
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.CURRICULUM, dryRun), this::processProgramCourseRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.CURRICULUM, academicPeriodId, dryRun),
+                (rows, report) -> processProgramCourseRows(rows, report, period, replace));
     }
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadProgramCoursesArray(BulkUploadProgramCourseArrayRequest request, boolean dryRun) {
+    public BulkUploadResponse bulkUploadProgramCoursesArray(BulkUploadProgramCourseArrayRequest request, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importRows(request.getRows(),
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.CURRICULUM, dryRun), this::processProgramCourseRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.CURRICULUM, academicPeriodId, dryRun),
+                (rows, report) -> processProgramCourseRows(rows, report, period, replace));
     }
 
     /** Upserts on programme and course. A blank {@code isCore} means core on create, unchanged on update. */
     private void processProgramCourseRows(List<BulkRow<BulkUploadProgramCourseArrayRequest.Row>> rows,
-                                          BulkUploadReport report) {
+                                          BulkUploadReport report,
+            AcademicPeriod period, boolean replace) {
+        VersioningService.Tracker versions = periodUploads.tracker(period);
         School school = currentSchool();
         UUID schoolId = school.getId();
         Map<String, Program> programsByCode =
@@ -154,6 +165,7 @@ public class ProgramCourseServiceImpl implements ProgramCourseService {
 
             ProgramCourse entry = existing.get(key);
             boolean isNew = entry == null;
+            if (!isNew) versions.track(entry);
             if (isNew) {
                 entry = new ProgramCourse();
                 entry.setSchool(school);
@@ -170,6 +182,7 @@ public class ProgramCourseServiceImpl implements ProgramCourseService {
             if (isNew) report.created(); else report.updated();
         }
 
-        programCourseRepository.saveAll(toSave);
+        List<ProgramCourse> saved = versions.saveAll(toSave);
+        periodUploads.select(period, SelectionType.PROGRAM_COURSE, saved, replace, report);
     }
 }

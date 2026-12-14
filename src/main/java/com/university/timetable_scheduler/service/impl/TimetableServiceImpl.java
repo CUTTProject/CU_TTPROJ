@@ -19,9 +19,11 @@ import com.university.timetable_scheduler.dto.response.timetable.TimetableRespon
 import com.university.timetable_scheduler.dto.response.timetable.UnassignedEventDTO;
 import com.university.timetable_scheduler.entity.*;
 import com.university.timetable_scheduler.repository.*;
+import com.university.timetable_scheduler.selection.PeriodSelectionService;
 import com.university.timetable_scheduler.service.TimetableService;
 import com.university.timetable_scheduler.solver.*;
 import com.university.timetable_scheduler.status.*;
+import com.university.timetable_scheduler.status.AcademicPeriodSelectionEnum.SelectionType;
 import com.university.timetable_scheduler.tenant.TenantContext;
 import com.university.timetable_scheduler.webhook.payload.ConflictMapPayload;
 import lombok.AllArgsConstructor;
@@ -67,6 +69,7 @@ public class TimetableServiceImpl implements TimetableService {
     private CspModelBuilder cspModelBuilder;
     private ConflictGraphBuilder conflictGraphBuilder;
     private SolverParameters solverParameters;
+    private PeriodSelectionService periodSelectionService;
 
     private School currentSchool() {
         return schoolRepository.findLiveById(TenantContext.getSchoolId())
@@ -149,7 +152,82 @@ public class TimetableServiceImpl implements TimetableService {
             }
         }
         slotMinutes = Math.max(slotMinutes, SectionEventPlanner.MINUTE_STEP);
-        syncDefaultTimeslots(currentSchool(), slotMinutes);
+        School school = currentSchool();
+        AcademicPeriod period = academicPeriodRepository.findByIdAndSchoolId(academicPeriodId, schoolId).orElse(null);
+        if (period == null) {
+            syncDefaultTimeslots(school, slotMinutes);
+            return;
+        }
+        periodSelectionService.ensureInitialized(period);
+        // Read before the grid changes: the times of the week this period allows.
+        Map<TimeslotEnum.TimeslotDay, List<LocalTime[]>> allowed = allowedDefaultTimes(period, school);
+        syncDefaultTimeslots(school, slotMinutes);
+        selectDefaultGrid(period, school, allowed);
+    }
+
+    /**
+     * Default slots are rebuilt on each run, and their length follows the period's events, so a
+     * period's choice of default slots is kept as the times they cover rather than as the rows
+     * themselves: removing Friday 14:00–15:00 keeps that hour free whether the next grid has hour or
+     * half-hour slots. Null means every default time is allowed: the period has never selected a
+     * default slot, as when it was created before the school's first run.
+     */
+    private Map<TimeslotEnum.TimeslotDay, List<LocalTime[]>> allowedDefaultTimes(AcademicPeriod period, School school) {
+        boolean everSelectedDefault = periodSelectionService
+                .everSelected(period.getId(), SelectionType.TIMESLOT, Timeslot.class).stream()
+                .anyMatch(slot -> isDefault(slot, school));
+        if (!everSelectedDefault) {
+            return null;
+        }
+        Map<TimeslotEnum.TimeslotDay, List<LocalTime[]>> byDay = new EnumMap<>(TimeslotEnum.TimeslotDay.class);
+        for (Timeslot slot : periodSelectionService.records(period.getId(), SelectionType.TIMESLOT, Timeslot.class)) {
+            if (isDefault(slot, school) && slot.getTimeslotDay() != null
+                    && slot.getTimeslotStartTime() != null && slot.getTimeslotEndTime() != null) {
+                byDay.computeIfAbsent(slot.getTimeslotDay(), d -> new ArrayList<>())
+                        .add(new LocalTime[]{slot.getTimeslotStartTime(), slot.getTimeslotEndTime()});
+            }
+        }
+        byDay.replaceAll((day, intervals) -> mergeIntervals(intervals));
+        return byDay;
+    }
+
+    /**
+     * Makes the period select exactly the default slots within its allowed times. Custom slots are
+     * left as they are, and a default slot a section is fixed to stays selected.
+     */
+    private void selectDefaultGrid(AcademicPeriod period, School school,
+                                   Map<TimeslotEnum.TimeslotDay, List<LocalTime[]>> allowed) {
+        List<Timeslot> grid = timeslotRepository.findAllBySchool_Id(school.getId()).stream()
+                .filter(slot -> isDefault(slot, school))
+                .filter(slot -> allowed == null || covered(allowed, slot))
+                .toList();
+        Set<UUID> wanted = grid.stream().map(Timeslot::getId).collect(Collectors.toSet());
+        Set<UUID> unwanted = periodSelectionService.records(period.getId(), SelectionType.TIMESLOT, Timeslot.class).stream()
+                .filter(slot -> isDefault(slot, school) && !wanted.contains(slot.getId()))
+                .map(Timeslot::getId)
+                .collect(Collectors.toSet());
+        periodSelectionService.remove(period, SelectionType.TIMESLOT, unwanted);
+        periodSelectionService.addRecords(period, SelectionType.TIMESLOT, grid);
+    }
+
+    private static List<LocalTime[]> mergeIntervals(List<LocalTime[]> intervals) {
+        List<LocalTime[]> sorted = new ArrayList<>(intervals);
+        sorted.sort(Comparator.comparing(i -> i[0]));
+        List<LocalTime[]> merged = new ArrayList<>();
+        for (LocalTime[] interval : sorted) {
+            LocalTime[] last = merged.isEmpty() ? null : merged.get(merged.size() - 1);
+            if (last != null && !interval[0].isAfter(last[1])) {
+                if (interval[1].isAfter(last[1])) last[1] = interval[1];
+            } else {
+                merged.add(new LocalTime[]{interval[0], interval[1]});
+            }
+        }
+        return merged;
+    }
+
+    private static boolean covered(Map<TimeslotEnum.TimeslotDay, List<LocalTime[]>> allowed, Timeslot slot) {
+        return allowed.getOrDefault(slot.getTimeslotDay(), List.of()).stream()
+                .anyMatch(i -> !slot.getTimeslotStartTime().isBefore(i[0]) && !slot.getTimeslotEndTime().isAfter(i[1]));
     }
 
     private static int gcd(int a, int b) {
@@ -466,7 +544,13 @@ public class TimetableServiceImpl implements TimetableService {
                                               Map<UUID, List<Section>> relatedByMain) {
         if (unassigned.isEmpty()) return List.of();
 
-        List<Room> rooms = roomRepository.findAllBySchool_Id(schoolId);
+        // The rooms the period could use, which is what "the largest room" must mean.
+        UUID periodId = unassigned.stream()
+                .map(Event::getEventSection).filter(Objects::nonNull)
+                .map(Section::getSectionAcademicPeriod).filter(Objects::nonNull)
+                .map(AcademicPeriod::getId)
+                .findFirst().orElse(null);
+        List<Room> rooms = periodSelectionService.generationDomain(schoolId, periodId, SelectionType.ROOM, Room.class);
         Map<UUID, List<Room>> roomsBySection = new HashMap<>();
         sectionRoomRepository.findAllBySchool_Id(schoolId).forEach(sr -> {
             if (sr.getSectionRoomSection() != null && sr.getSectionRoom() != null) {

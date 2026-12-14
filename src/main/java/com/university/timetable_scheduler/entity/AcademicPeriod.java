@@ -28,6 +28,12 @@ public class AcademicPeriod extends TenantAwareEntity {
     private AcademicPeriodEnum.AcademicPeriodStatus academicPeriodStatus;
 
     /**
+     * Whether the period has been given its starting selection: every base record live at the time.
+     * Null on periods created before selections existed; they are given one at startup.
+     */
+    private Boolean selectionInitialized;
+
+    /**
      * The phase at {@code now}. The end date is the moment the period closes: at or after it, the
      * period has ended. Dates are compared as stored, against the application clock (UTC).
      */

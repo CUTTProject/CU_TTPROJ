@@ -2,6 +2,7 @@ package com.university.timetable_scheduler.bulk;
 
 import com.university.timetable_scheduler.dto.response.bulk.BulkUploadResponse;
 import lombok.Getter;
+import lombok.Setter;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -18,6 +19,8 @@ public class BulkUploadReport {
     private int created;
     private int updated;
     private int unchanged;
+    @Setter
+    private BulkUploadResponse.PeriodSelection periodSelection;
 
     void submitted(int count) {
         submitted += count;

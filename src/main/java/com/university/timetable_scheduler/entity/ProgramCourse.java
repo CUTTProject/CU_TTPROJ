@@ -18,7 +18,7 @@ import lombok.Setter;
 @Getter
 @Setter
 @NoArgsConstructor
-public class ProgramCourse extends TenantAwareEntity {
+public class ProgramCourse extends VersionedEntity {
     @ManyToOne(optional = false)
     @JoinColumn(name = "programCourseProgramId", nullable = false)
     private Program programCourseProgram;

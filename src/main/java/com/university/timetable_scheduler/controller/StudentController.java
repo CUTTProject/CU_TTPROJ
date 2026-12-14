@@ -6,6 +6,7 @@ import com.university.timetable_scheduler.dto.response.student.*;
 import com.university.timetable_scheduler.service.impl.StudentServiceImpl;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import lombok.AllArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -43,20 +44,24 @@ public class StudentController {
             + "departmentCode for a student without a programme. The name and email columns are optional, a blank "
             + "cell clears a stored value and a missing column keeps it; a student without a name is shown by matriculation number. Valid rows are saved; rejected rows "
             + "are listed with the reason. Pass dryRun=true to validate and see the counts without "
-            + "saving.")
+            + "saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public BulkUploadResponse bulkUploadStudents(
             @RequestPart("file") MultipartFile file,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return studentService.bulkUploadStudents(file, dryRun);
+        return studentService.bulkUploadStudents(file, academicPeriodId, replace, dryRun);
     }
 
     @Operation(summary = "Bulk upload students from a JSON array. Rows use the CSV column names. Pass dryRun=true "
-            + "to validate and see the counts without saving.")
+            + "to validate and see the counts without saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload/array", consumes = MediaType.APPLICATION_JSON_VALUE)
     public BulkUploadResponse bulkUploadStudentsArray(
             @Valid @RequestBody BulkUploadStudentArrayRequest request,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return studentService.bulkUploadStudentsArray(request, dryRun);
+        return studentService.bulkUploadStudentsArray(request, academicPeriodId, replace, dryRun);
     }
 }

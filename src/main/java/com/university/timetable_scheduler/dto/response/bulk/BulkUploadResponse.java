@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * The one response every bulk upload returns, CSV or JSON, whatever the dataset.
@@ -47,6 +48,38 @@ public class BulkUploadResponse extends BaseResponse {
         private List<RowIssue> errors;
         /** Rows that were saved, but with a value ignored. Header-level warnings use row 1. */
         private List<RowIssue> warnings;
+        /** What the upload did to the academic period's selection. Null for an upload to the base alone. */
+        private PeriodSelection periodSelection;
+    }
+
+    /** How an upload into an academic period changed which records the period selects. */
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(name = "BulkUploadPeriodSelection")
+    public static class PeriodSelection {
+        private UUID academicPeriodId;
+        /** Uploaded records the period did not select before. */
+        private int added;
+        /** Uploaded records the period already selected. */
+        private int alreadySelected;
+        /** Uploaded records that took the place of an older version, or of a deleted record with the same key. */
+        private int replacedOlderVersions;
+        /** With replace=true: records removed because the file did not include them. */
+        private int removed;
+        /** With replace=true: records the file did not include that stay selected, and why. */
+        private List<KeptRecord> kept;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(name = "BulkUploadKeptRecord")
+    public static class KeptRecord {
+        private UUID id;
+        private String reason;
     }
 
     /**

@@ -186,6 +186,7 @@ missing-placeholder error. Compose does not have this problem.
 |---|---|
 | `docs/ALGORITHM.md` | the solver by component |
 | `docs/GENERATION_PIPELINE.md` | the full generate call in execution order, step by step |
+| `docs/ACADEMIC_PERIOD_SELECTION.md` | which base records each academic period uses, and how base records are versioned |
 | `docs/WORKED_EXAMPLE.md` | a hand-traced four-iteration run with every pheromone value |
 | `docs/REFACTOR.md` | what was changed in the security/refactor pass, and why |
 | `docs/PRD.md` | product requirements, written for frontend work |

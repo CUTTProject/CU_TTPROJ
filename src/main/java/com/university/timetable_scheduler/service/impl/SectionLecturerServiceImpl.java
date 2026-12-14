@@ -37,6 +37,7 @@ public class SectionLecturerServiceImpl implements SectionLecturerService {
     }
 
     @Override
+    @Transactional
     public CreateSectionLecturerResponse createSectionLecturer(CreateSectionLecturerRequest request) {
         Section section = sectionRepository.findByIdAndSchoolId(request.getSectionLecturerSectionId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Section not found"));

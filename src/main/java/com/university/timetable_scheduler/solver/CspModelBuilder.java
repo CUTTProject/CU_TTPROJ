@@ -6,6 +6,8 @@ import com.university.timetable_scheduler.entity.School;
 import com.university.timetable_scheduler.entity.Section;
 import com.university.timetable_scheduler.entity.Timeslot;
 import com.university.timetable_scheduler.repository.*;
+import com.university.timetable_scheduler.selection.PeriodSelectionService;
+import com.university.timetable_scheduler.status.AcademicPeriodSelectionEnum.SelectionType;
 import com.university.timetable_scheduler.status.TimeslotEnum;
 import lombok.AllArgsConstructor;
 import org.slf4j.Logger;
@@ -30,12 +32,11 @@ public class CspModelBuilder {
     private static final Logger log = LoggerFactory.getLogger(CspModelBuilder.class);
 
     private final EventRepository eventRepository;
-    private final TimeslotRepository timeslotRepository;
     private final SchoolRepository schoolRepository;
-    private final RoomRepository roomRepository;
     private final SectionRepository sectionRepository;
     private final SectionRoomRepository sectionRoomRepository;
     private final ConflictGraphBuilder conflictGraphBuilder;
+    private final PeriodSelectionService periodSelectionService;
 
     /**
      * Builds the CSP for one academic period.
@@ -50,8 +51,9 @@ public class CspModelBuilder {
     public Optional<CspModel> build(UUID schoolId, UUID academicPeriodId) {
 
         List<Event> events = eventRepository.findAllBySchoolIdAndAcademicPeriodId(schoolId, academicPeriodId);
-        List<Room> rooms = roomRepository.findAllBySchool_Id(schoolId);
-        List<Timeslot> slots = usableTimeslots(schoolId);
+        // Only what the period selects: a room or timeslot removed from the period is never used.
+        List<Room> rooms = periodSelectionService.generationDomain(schoolId, academicPeriodId, SelectionType.ROOM, Room.class);
+        List<Timeslot> slots = usableTimeslots(schoolId, academicPeriodId);
         List<Section> sections = sectionRepository
                 .findSectionByFilter(schoolId, null, null, null, academicPeriodId, null);
 
@@ -85,9 +87,10 @@ public class CspModelBuilder {
      * those overlapping the school's daily break — including slots created by hand, by a section
      * upload, or seeded before the break was set — so nothing is ever allocated during it.
      */
-    private List<Timeslot> usableTimeslots(UUID schoolId) {
+    private List<Timeslot> usableTimeslots(UUID schoolId, UUID academicPeriodId) {
         Optional<School> school = schoolRepository.findLiveById(schoolId);
-        return timeslotRepository.findAllBySchool_Id(schoolId).stream()
+        return periodSelectionService.generationDomain(schoolId, academicPeriodId, SelectionType.TIMESLOT, Timeslot.class)
+                .stream()
                 .filter(t -> t.getTimeslotDay() != null
                         && t.getTimeslotStartTime() != null
                         && t.getTimeslotEndTime() != null)

@@ -34,6 +34,7 @@ public class EventServiceImpl implements EventService {
     }
 
     @Override
+    @Transactional
     public CreateEventResponse createEvent(CreateEventRequest request) {
         Section section = sectionRepository.findByIdAndSchoolId(request.getEventSectionId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Section not found"));

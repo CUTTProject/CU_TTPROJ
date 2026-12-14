@@ -74,29 +74,29 @@ class TestDataResetServiceTest {
             period.setAcademicPeriodName("2026/2027 First");
             period = academicPeriodRepository.save(period);
 
-            departmentService.bulkUploadDepartments(csv("departmentCode,departmentName\nCSC,Computer Science\n"), false);
+            departmentService.bulkUploadDepartments(csv("departmentCode,departmentName\nCSC,Computer Science\n"), null, false, false);
             lecturerService.bulkUploadLecturers(csv("""
                     lecturerStaffNumber,lecturerFirstName,lecturerLastName,lecturerEmail,departmentCode
                     STF1,Ada,Obi,ada@uni.test,CSC
-                    """), false);
+                    """), null, false, false);
             departmentService.bulkUploadDepartments(csv("""
                     departmentCode,departmentName,departmentHeadStaffNumber
                     CSC,Computer Science,STF1
-                    """), false);
-            roomService.bulkUploadRooms(csv("roomNumber,roomBuilding,roomCapacity,roomType\nLT1,Main,200,CLASS\n"), false);
+                    """), null, false, false);
+            roomService.bulkUploadRooms(csv("roomNumber,roomBuilding,roomCapacity,roomType\nLT1,Main,200,CLASS\n"), null, false, false);
             programService.bulkUploadPrograms(csv("""
                     programCode,programName,departmentCode,programCoordinatorStaffNumber
                     BSC-CSC,BSc Computer Science,CSC,STF1
-                    """), false);
+                    """), null, false, false);
             courseService.bulkUploadCourses(csv("""
                     courseCode,courseName,courseUnit,courseLevel,departmentCode
                     CSC101,Intro to Computing,3,100,CSC
-                    """), false);
-            programCourseService.bulkUploadProgramCourses(csv("programCode,courseCode,level\nBSC-CSC,CSC101,100\n"), false);
+                    """), null, false, false);
+            programCourseService.bulkUploadProgramCourses(csv("programCode,courseCode,level\nBSC-CSC,CSC101,100\n"), null, false, false);
             studentService.bulkUploadStudents(csv("""
                     studentMatriculationNumber,studentFirstName,studentLastName,studentEmail,studentLevel,programCode
                     M001,Chidi,Eze,chidi@uni.test,100,BSC-CSC
-                    """), false);
+                    """), null, false, false);
             sectionService.bulkUploadSections(csv("""
                     courseCode,sectionName,lecturerStaffNumbers,sectionDurationMinutes,eventType,rooms,timeslot
                     CSC101,A,STF1,60,CLASS,LT1,M(08:00-09:00)

@@ -37,6 +37,7 @@ public class SectionTimeslotServiceImpl implements SectionTimeslotService {
     }
 
     @Override
+    @Transactional
     public CreateSectionTimeslotResponse createSectionTimeslot(CreateSectionTimeslotRequest request) {
         Section section = sectionRepository.findByIdAndSchoolId(request.getSectionTimeslotSectionId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Section not found"));

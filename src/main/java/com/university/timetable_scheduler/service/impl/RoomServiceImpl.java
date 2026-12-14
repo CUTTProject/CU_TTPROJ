@@ -8,12 +8,16 @@ import com.university.timetable_scheduler.bulk.BulkValues;
 import com.university.timetable_scheduler.dto.request.room.*;
 import com.university.timetable_scheduler.dto.response.bulk.BulkUploadResponse;
 import com.university.timetable_scheduler.dto.response.room.*;
+import com.university.timetable_scheduler.entity.AcademicPeriod;
 import com.university.timetable_scheduler.entity.Room;
 import com.university.timetable_scheduler.entity.School;
 import com.university.timetable_scheduler.mapper.RoomMapper;
 import com.university.timetable_scheduler.repository.RoomRepository;
 import com.university.timetable_scheduler.repository.SchoolRepository;
+import com.university.timetable_scheduler.selection.PeriodUploadSupport;
+import com.university.timetable_scheduler.selection.VersioningService;
 import com.university.timetable_scheduler.service.RoomService;
+import com.university.timetable_scheduler.status.AcademicPeriodSelectionEnum.SelectionType;
 import com.university.timetable_scheduler.status.ActivityEnum;
 import com.university.timetable_scheduler.status.BulkUploadEnum;
 import com.university.timetable_scheduler.status.RoomEnum;
@@ -29,6 +33,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 @AllArgsConstructor
@@ -38,6 +43,7 @@ public class RoomServiceImpl implements RoomService {
     private final SchoolRepository schoolRepository;
     private final ActivityServiceImpl activityService;
     private final BulkUploadSupport bulkUploadSupport;
+    private final PeriodUploadSupport periodUploads;
 
     private School currentSchool() {
         return schoolRepository.findLiveById(TenantContext.getSchoolId())
@@ -80,7 +86,11 @@ public class RoomServiceImpl implements RoomService {
     public UpdateRoomResponse updateRoom(UpdateRoomRequest request) {
         Room entity = roomRepository.findByIdAndSchoolId(request.getId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Room not found"));
+        VersioningService.Tracker versions = periodUploads.tracker(null);
+        versions.track(entity);
         roomMapper.updateDtoToEntity(request, entity);
+        entity = versions.save(entity);
+
         UpdateRoomResponse response = new UpdateRoomResponse();
         UpdateRoomResponse.Data responseData = new UpdateRoomResponse.Data();
         responseData.setRoom(roomMapper.toResponse(entity));
@@ -99,20 +109,26 @@ public class RoomServiceImpl implements RoomService {
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadRooms(MultipartFile file, boolean dryRun) {
+    public BulkUploadResponse bulkUploadRooms(MultipartFile file, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importCsv(file, BulkUploadRoomArrayRequest.Row.class,
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.ROOMS, dryRun), this::processRoomRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.ROOMS, academicPeriodId, dryRun),
+                (rows, report) -> processRoomRows(rows, report, period, replace));
     }
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadRoomsArray(BulkUploadRoomArrayRequest request, boolean dryRun) {
+    public BulkUploadResponse bulkUploadRoomsArray(BulkUploadRoomArrayRequest request, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importRows(request.getRows(),
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.ROOMS, dryRun), this::processRoomRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.ROOMS, academicPeriodId, dryRun),
+                (rows, report) -> processRoomRows(rows, report, period, replace));
     }
 
     /** Upserts on room number within building; a blank building is its own building. */
-    private void processRoomRows(List<BulkRow<BulkUploadRoomArrayRequest.Row>> rows, BulkUploadReport report) {
+    private void processRoomRows(List<BulkRow<BulkUploadRoomArrayRequest.Row>> rows, BulkUploadReport report,
+            AcademicPeriod period, boolean replace) {
+        VersioningService.Tracker versions = periodUploads.tracker(period);
         School school = currentSchool();
         Map<String, Room> existing = BulkValues.index(roomRepository.findAllBySchool_Id(school.getId()),
                 r -> r.getRoomNumber() == null ? null : roomKey(r.getRoomNumber(), r.getRoomBuilding()));
@@ -138,6 +154,7 @@ public class RoomServiceImpl implements RoomService {
 
             Room room = existing.get(key);
             boolean isNew = room == null;
+            if (!isNew) versions.track(room);
             if (isNew) {
                 room = new Room();
                 room.setSchool(school);
@@ -151,7 +168,8 @@ public class RoomServiceImpl implements RoomService {
             if (isNew) report.created(); else report.updated();
         }
 
-        roomRepository.saveAll(toSave);
+        List<Room> saved = versions.saveAll(toSave);
+        periodUploads.select(period, SelectionType.ROOM, saved, replace, report);
     }
 
     private static String roomKey(String roomNumber, String roomBuilding) {

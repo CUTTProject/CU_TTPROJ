@@ -10,7 +10,7 @@ import lombok.Setter;
 @NoArgsConstructor
 @Getter
 @Setter
-public class Student extends TenantAwareEntity {
+public class Student extends VersionedEntity {
 
     /** Names are optional: a school may identify students by matriculation number alone. */
     private String studentFirstName;

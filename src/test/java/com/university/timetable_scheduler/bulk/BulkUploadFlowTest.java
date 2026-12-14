@@ -110,26 +110,26 @@ class BulkUploadFlowTest {
                 departmentCode,departmentName
                 CSC,Computer Science
                 MTH,Mathematics
-                """), false);
+                """), null, false, false);
         lecturerService.bulkUploadLecturers(csv("""
                 lecturerStaffNumber,lecturerFirstName,lecturerLastName,lecturerEmail,departmentCode
                 STF1,Ada,Obi,ada@uni.test,CSC
                 STF2,Bayo,Ade,bayo@uni.test,MTH
-                """), false);
+                """), null, false, false);
         roomService.bulkUploadRooms(csv("""
                 roomNumber,roomBuilding,roomCapacity,roomType
                 LT1,Main,200,lecture theatre
                 LAB1,Main,40,LAB
-                """), false);
+                """), null, false, false);
         programService.bulkUploadPrograms(csv("""
                 programCode,programName,departmentCode,programLevel,programDuration
                 BSC-CSC,BSc Computer Science,CSC,UNDERGRADUATE,4
-                """), false);
+                """), null, false, false);
         courseService.bulkUploadCourses(csv("""
                 courseCode,courseName,courseUnit,courseLevel,departmentCode
                 CSC101,Intro to Computing,3,100,CSC
                 MTH101,Calculus I,3,LEVEL_100,MTH
-                """), false);
+                """), null, false, false);
     }
 
     @Test
@@ -141,14 +141,14 @@ class BulkUploadFlowTest {
                 programCode,courseCode,level,semester,isCore
                 BSC-CSC,CSC101,100,FIRST,yes
                 BSC-CSC,MTH101,100,FIRST,no
-                """), false);
+                """), null, false, false);
         assertThat(curriculum.getData().getCreated()).isEqualTo(2);
 
         BulkUploadResponse students = studentService.bulkUploadStudents(csv("""
                 studentMatriculationNumber,studentFirstName,studentLastName,studentEmail,studentLevel,programCode,departmentCode
                 M001,Chidi,Eze,chidi@uni.test,100,BSC-CSC,
                 M002,Dayo,Ola,dayo@uni.test,LEVEL_100,,MTH
-                """), false);
+                """), null, false, false);
         assertThat(students.getData().getErrors()).isEmpty();
         assertThat(students.getData().getCreated()).isEqualTo(2);
 
@@ -205,11 +205,11 @@ class BulkUploadFlowTest {
         departmentService.bulkUploadDepartments(csv("""
                 departmentCode,departmentName
                 CSC,Computer Science
-                """), false);
+                """), null, false, false);
         BulkUploadResponse lecturers = lecturerService.bulkUploadLecturers(csv("""
                 lecturerStaffNumber,departmentCode
                 STF9,CSC
-                """), false);
+                """), null, false, false);
         assertThat(lecturers.getData().getErrors()).isEmpty();
         assertThat(lecturers.getData().getCreated()).isEqualTo(1);
 
@@ -217,7 +217,7 @@ class BulkUploadFlowTest {
                 studentMatriculationNumber,studentFirstName,studentLastName,studentEmail,studentLevel,departmentCode
                 M900,,,,100,CSC
                 M901,Chidi,Eze,chidi@uni.test,100,CSC
-                """), false);
+                """), null, false, false);
         assertThat(students.getData().getErrors()).isEmpty();
         assertThat(students.getData().getCreated()).isEqualTo(2);
 
@@ -231,7 +231,7 @@ class BulkUploadFlowTest {
         studentService.bulkUploadStudents(csv("""
                 studentMatriculationNumber,studentLevel,departmentCode
                 M901,200,CSC
-                """), false);
+                """), null, false, false);
         Student kept = studentRepository.findByMatriculationNumberForTenant("M901", school.getId()).orElseThrow();
         assertThat(kept.displayName()).isEqualTo("Chidi Eze");
         assertThat(kept.getStudentEmail()).isEqualTo("chidi@uni.test");
@@ -240,7 +240,7 @@ class BulkUploadFlowTest {
         studentService.bulkUploadStudents(csv("""
                 studentMatriculationNumber,studentFirstName,studentLastName,studentEmail,studentLevel,departmentCode
                 M901,,,,100,CSC
-                """), false);
+                """), null, false, false);
         Student stripped = studentRepository.findByMatriculationNumberForTenant("M901", school.getId()).orElseThrow();
         assertThat(stripped.getStudentFirstName()).isNull();
         assertThat(stripped.getStudentLastName()).isNull();
@@ -274,7 +274,7 @@ class BulkUploadFlowTest {
                 departmentCode,departmentName
                 CSC,Computer Science
                 PHY,Physics
-                """), true);
+                """), null, false, true);
 
         assertThat(response.getData().isDryRun()).isTrue();
         assertThat(response.getData().getCreated()).isEqualTo(2);
@@ -284,7 +284,7 @@ class BulkUploadFlowTest {
     @Test
     @DisplayName("bad rows are skipped and reported while good rows are saved")
     void partialCommit() {
-        departmentService.bulkUploadDepartments(csv("departmentCode,departmentName\nCSC,Computer Science\n"), false);
+        departmentService.bulkUploadDepartments(csv("departmentCode,departmentName\nCSC,Computer Science\n"), null, false, false);
 
         BulkUploadResponse response = courseService.bulkUploadCourses(csv("""
                 courseCode,courseName,courseUnit,courseLevel,departmentCode
@@ -292,7 +292,7 @@ class BulkUploadFlowTest {
                 CSC102,Data Structures,3,100,NOPE
                 CSC103,Algorithms,3,level nine,CSC
                 CSC101,Intro again,3,100,CSC
-                """), false);
+                """), null, false, false);
 
         BulkUploadResponse.Data data = response.getData();
         assertThat(data.getCreated()).isEqualTo(1);
@@ -340,7 +340,7 @@ class BulkUploadFlowTest {
         studentService.bulkUploadStudents(csv("""
                 studentMatriculationNumber,studentFirstName,studentLastName,studentEmail,studentLevel,programCode
                 M001,Chidi,Eze,chidi@uni.test,100,BSC-CSC
-                """), false);
+                """), null, false, false);
         Course course = courseRepository.findAllBySchool_Id(school.getId()).stream()
                 .filter(c -> c.getCourseCode().equals("CSC101")).findFirst().orElseThrow();
         Section first = legacySection(course);
@@ -371,7 +371,7 @@ class BulkUploadFlowTest {
     @Test
     @DisplayName("a programme created before codes existed is adopted by name, not duplicated")
     void adoptsLegacyProgramme() {
-        departmentService.bulkUploadDepartments(csv("departmentCode,departmentName\nCSC,Computer Science\n"), false);
+        departmentService.bulkUploadDepartments(csv("departmentCode,departmentName\nCSC,Computer Science\n"), null, false, false);
         Department csc = departmentRepository.findAllBySchool_Id(school.getId()).get(0);
         Program legacy = new Program();
         legacy.setSchool(school);
@@ -382,7 +382,7 @@ class BulkUploadFlowTest {
         BulkUploadResponse response = programService.bulkUploadPrograms(csv("""
                 programCode,programName,departmentCode
                 bsc-csc,bsc computer science,CSC
-                """), false);
+                """), null, false, false);
 
         assertThat(response.getData().getUpdated()).isEqualTo(1);
         assertThat(programRepository.findAllBySchool_Id(school.getId())).singleElement()
@@ -397,9 +397,9 @@ class BulkUploadFlowTest {
     void curriculumUpserts() {
         uploadMasterData();
         String header = "programCode,courseCode,level,isCore\n";
-        programCourseService.bulkUploadProgramCourses(csv(header + "BSC-CSC,CSC101,100,true\n"), false);
+        programCourseService.bulkUploadProgramCourses(csv(header + "BSC-CSC,CSC101,100,true\n"), null, false, false);
         BulkUploadResponse second = programCourseService.bulkUploadProgramCourses(
-                csv(header + "BSC-CSC,CSC101,200,false\n"), false);
+                csv(header + "BSC-CSC,CSC101,200,false\n"), null, false, false);
 
         assertThat(second.getData().getUpdated()).isEqualTo(1);
         assertThat(programCourseRepository.findProgramCourseByFilter(school.getId(), null, null, null, null))
@@ -436,7 +436,7 @@ class BulkUploadFlowTest {
                 courseCode,courseName,courseUnit,courseLevel,departmentCode
                 CSC201,Data Structures,4,200,CSC
                 CSC202,Ethics,2,200,CSC
-                """), false);
+                """), null, false, false);
 
         BulkUploadResponse response = sectionService.bulkUploadSections(csv("""
                 courseCode,sectionName,lecturerStaffNumbers,sectionDurationMinutes,eventType,split

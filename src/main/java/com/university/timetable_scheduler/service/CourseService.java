@@ -10,6 +10,7 @@ import com.university.timetable_scheduler.dto.response.course.CreateCourseRespon
 import com.university.timetable_scheduler.dto.response.course.DeleteCourseResponse;
 import com.university.timetable_scheduler.dto.response.course.ReadCourseResponse;
 import com.university.timetable_scheduler.dto.response.course.UpdateCourseResponse;
+import java.util.UUID;
 import org.springframework.web.multipart.MultipartFile;
 
 public interface CourseService {
@@ -18,6 +19,6 @@ public interface CourseService {
     UpdateCourseResponse updateCourse (UpdateCourseRequest updateCourseRequest);
     DeleteCourseResponse deleteCourse (DeleteCourseRequest deleteCourseRequest);
 
-    BulkUploadResponse bulkUploadCourses(MultipartFile file, boolean dryRun);
-    BulkUploadResponse bulkUploadCoursesArray(BulkUploadCourseArrayRequest request, boolean dryRun);
+    BulkUploadResponse bulkUploadCourses(MultipartFile file, UUID academicPeriodId, boolean replace, boolean dryRun);
+    BulkUploadResponse bulkUploadCoursesArray(BulkUploadCourseArrayRequest request, UUID academicPeriodId, boolean replace, boolean dryRun);
 }

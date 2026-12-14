@@ -8,6 +8,7 @@ import com.university.timetable_scheduler.bulk.BulkValues;
 import com.university.timetable_scheduler.dto.request.course.*;
 import com.university.timetable_scheduler.dto.response.bulk.BulkUploadResponse;
 import com.university.timetable_scheduler.dto.response.course.*;
+import com.university.timetable_scheduler.entity.AcademicPeriod;
 import com.university.timetable_scheduler.entity.Course;
 import com.university.timetable_scheduler.entity.Department;
 import com.university.timetable_scheduler.entity.School;
@@ -15,7 +16,10 @@ import com.university.timetable_scheduler.mapper.CourseMapper;
 import com.university.timetable_scheduler.repository.CourseRepository;
 import com.university.timetable_scheduler.repository.DepartmentRepository;
 import com.university.timetable_scheduler.repository.SchoolRepository;
+import com.university.timetable_scheduler.selection.PeriodUploadSupport;
+import com.university.timetable_scheduler.selection.VersioningService;
 import com.university.timetable_scheduler.service.CourseService;
+import com.university.timetable_scheduler.status.AcademicPeriodSelectionEnum.SelectionType;
 import com.university.timetable_scheduler.status.ActivityEnum;
 import com.university.timetable_scheduler.status.BulkUploadEnum;
 import com.university.timetable_scheduler.status.CourseEnum;
@@ -42,6 +46,7 @@ public class CourseServiceImpl implements CourseService {
     private final ActivityServiceImpl activityService;
     private final DepartmentRepository departmentRepository;
     private final BulkUploadSupport bulkUploadSupport;
+    private final PeriodUploadSupport periodUploads;
 
     private Department findDepartment(UUID departmentId) {
         return departmentRepository.findByIdAndSchoolId(departmentId, TenantContext.getSchoolId())
@@ -95,10 +100,14 @@ public class CourseServiceImpl implements CourseService {
     public UpdateCourseResponse updateCourse(UpdateCourseRequest updateCourseRequest) {
         Course course = courseRepository.findByIdAndSchoolId(updateCourseRequest.getId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+        VersioningService.Tracker versions = periodUploads.tracker(null);
+        versions.track(course);
         courseMapper.updateCourseDtoToCourse(updateCourseRequest, course);
         if (updateCourseRequest.getCourseDepartmentId() != null) {
             course.setCourseDepartment(findDepartment(updateCourseRequest.getCourseDepartmentId()));
         }
+        course = versions.save(course);
+
         UpdateCourseResponse response = new UpdateCourseResponse();
         UpdateCourseResponse.Data responseData = new UpdateCourseResponse.Data();
         responseData.setCourse(courseMapper.toResponse(course));
@@ -117,20 +126,26 @@ public class CourseServiceImpl implements CourseService {
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadCourses(MultipartFile file, boolean dryRun) {
+    public BulkUploadResponse bulkUploadCourses(MultipartFile file, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importCsv(file, BulkUploadCourseArrayRequest.Row.class,
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.COURSES, dryRun), this::processCourseRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.COURSES, academicPeriodId, dryRun),
+                (rows, report) -> processCourseRows(rows, report, period, replace));
     }
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadCoursesArray(BulkUploadCourseArrayRequest request, boolean dryRun) {
+    public BulkUploadResponse bulkUploadCoursesArray(BulkUploadCourseArrayRequest request, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importRows(request.getRows(),
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.COURSES, dryRun), this::processCourseRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.COURSES, academicPeriodId, dryRun),
+                (rows, report) -> processCourseRows(rows, report, period, replace));
     }
 
     /** Upserts on {@code courseCode}. Unit and level are required only when creating. */
-    private void processCourseRows(List<BulkRow<BulkUploadCourseArrayRequest.Row>> rows, BulkUploadReport report) {
+    private void processCourseRows(List<BulkRow<BulkUploadCourseArrayRequest.Row>> rows, BulkUploadReport report,
+            AcademicPeriod period, boolean replace) {
+        VersioningService.Tracker versions = periodUploads.tracker(period);
         School school = currentSchool();
         Map<String, Course> byCode =
                 BulkValues.index(courseRepository.findAllBySchool_Id(school.getId()), Course::getCourseCode);
@@ -159,6 +174,7 @@ public class CourseServiceImpl implements CourseService {
 
             Course course = byCode.get(code);
             boolean isNew = course == null;
+            if (!isNew) versions.track(course);
             if (isNew && row.getCourseUnit() == null) {
                 report.reject(bulkRow, "courseUnit", null, "courseUnit is required for a new course");
             }
@@ -186,6 +202,7 @@ public class CourseServiceImpl implements CourseService {
             if (isNew) report.created(); else report.updated();
         }
 
-        courseRepository.saveAll(toSave);
+        List<Course> saved = versions.saveAll(toSave);
+        periodUploads.select(period, SelectionType.COURSE, saved, replace, report);
     }
 }

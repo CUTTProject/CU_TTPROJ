@@ -6,6 +6,7 @@ import com.university.timetable_scheduler.dto.response.room.*;
 import com.university.timetable_scheduler.service.impl.RoomServiceImpl;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import lombok.AllArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -40,20 +41,24 @@ public class RoomController {
     @Operation(summary = "Bulk upload rooms from a CSV file. Columns: roomNumber, roomBuilding, roomCapacity, "
             + "roomType (CLASS | LAB | SEMINAR_ROOM | LECTURE_THEATRE). Upserts by roomNumber + "
             + "roomBuilding. Valid rows are saved; rejected rows are listed with the reason. Pass "
-            + "dryRun=true to validate and see the counts without saving.")
+            + "dryRun=true to validate and see the counts without saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public BulkUploadResponse bulkUploadRooms(
             @RequestPart("file") MultipartFile file,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return roomService.bulkUploadRooms(file, dryRun);
+        return roomService.bulkUploadRooms(file, academicPeriodId, replace, dryRun);
     }
 
     @Operation(summary = "Bulk upload rooms from a JSON array. Rows use the CSV column names. Pass dryRun=true to "
-            + "validate and see the counts without saving.")
+            + "validate and see the counts without saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload/array", consumes = MediaType.APPLICATION_JSON_VALUE)
     public BulkUploadResponse bulkUploadRoomsArray(
             @Valid @RequestBody BulkUploadRoomArrayRequest request,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return roomService.bulkUploadRoomsArray(request, dryRun);
+        return roomService.bulkUploadRoomsArray(request, academicPeriodId, replace, dryRun);
     }
 }

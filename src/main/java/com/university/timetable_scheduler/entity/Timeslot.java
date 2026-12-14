@@ -13,7 +13,7 @@ import java.time.LocalTime;
 @NoArgsConstructor
 @Getter
 @Setter
-public class Timeslot extends TenantAwareEntity {
+public class Timeslot extends VersionedEntity {
 
     @Enumerated(EnumType.STRING)
     private TimeslotEnum.TimeslotDay timeslotDay;

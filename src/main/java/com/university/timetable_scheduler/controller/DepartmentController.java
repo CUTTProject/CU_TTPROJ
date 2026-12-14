@@ -13,6 +13,7 @@ import com.university.timetable_scheduler.dto.response.department.UpdateDepartme
 import com.university.timetable_scheduler.service.impl.DepartmentServiceImpl;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import lombok.AllArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -47,20 +48,24 @@ public class DepartmentController {
     @Operation(summary = "Bulk upload departments from a CSV file. Columns: departmentCode, departmentName, "
             + "departmentHeadStaffNumber (optional). Upserts by departmentCode. Valid rows are saved; "
             + "rejected rows are listed with the reason. Pass dryRun=true to validate and see the "
-            + "counts without saving.")
+            + "counts without saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public BulkUploadResponse bulkUploadDepartments(
             @RequestPart("file") MultipartFile file,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return departmentService.bulkUploadDepartments(file, dryRun);
+        return departmentService.bulkUploadDepartments(file, academicPeriodId, replace, dryRun);
     }
 
     @Operation(summary = "Bulk upload departments from a JSON array. Rows use the CSV column names. Pass "
-            + "dryRun=true to validate and see the counts without saving.")
+            + "dryRun=true to validate and see the counts without saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload/array", consumes = MediaType.APPLICATION_JSON_VALUE)
     public BulkUploadResponse bulkUploadDepartmentsArray(
             @Valid @RequestBody BulkUploadDepartmentArrayRequest request,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return departmentService.bulkUploadDepartmentsArray(request, dryRun);
+        return departmentService.bulkUploadDepartmentsArray(request, academicPeriodId, replace, dryRun);
     }
 }

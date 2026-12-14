@@ -2,16 +2,21 @@ package com.university.timetable_scheduler.service.impl;
 
 import com.university.timetable_scheduler.entity.AcademicPeriod;
 import com.university.timetable_scheduler.entity.Section;
+import com.university.timetable_scheduler.selection.PeriodSelectionService;
 import com.university.timetable_scheduler.status.AcademicPeriodEnum.AcademicPeriodPhase;
+import jakarta.persistence.EntityManager;
 import lombok.AllArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * Keeps ended and archived academic periods read-only.
@@ -31,6 +36,8 @@ public class AcademicPeriodGuard {
     private static final DateTimeFormatter END_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH);
 
     private final Clock clock;
+    private final PeriodSelectionService periodSelectionService;
+    private final EntityManager entityManager;
 
     public LocalDateTime now() {
         return LocalDateTime.now(clock);
@@ -44,6 +51,7 @@ public class AcademicPeriodGuard {
     public void requireOpen(AcademicPeriod period) {
         AcademicPeriodPhase phase = phaseOf(period);
         if (phase.isOpen()) {
+            selectReferencedOnCommit(period);
             return;
         }
         String name = "'" + period.getAcademicPeriodName() + "'";
@@ -60,5 +68,39 @@ public class AcademicPeriodGuard {
         if (section != null && section.getSectionAcademicPeriod() != null) {
             requireOpen(section.getSectionAcademicPeriod());
         }
+    }
+
+    /**
+     * Every write into a period comes through here, so this is where the period's selection is kept
+     * in step with its data: just before the write commits, whatever its sections, section lecturers,
+     * rooms and timeslots, and enrollments now point at is selected. Once per period per transaction;
+     * a rolled-back write (a dry run) skips it.
+     */
+    private void selectReferencedOnCommit(AcademicPeriod period) {
+        if (period.getId() == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        String key = AcademicPeriodGuard.class.getName() + ".selection." + period.getId();
+        if (TransactionSynchronizationManager.hasResource(key)) {
+            return;
+        }
+        TransactionSynchronizationManager.bindResource(key, Boolean.TRUE);
+        UUID periodId = period.getId();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void beforeCommit(boolean readOnly) {
+                if (readOnly) return;
+                AcademicPeriod managed = entityManager.find(AcademicPeriod.class, periodId);
+                if (managed != null) {
+                    periodSelectionService.ensureInitialized(managed);
+                    periodSelectionService.includeReferenced(managed);
+                }
+            }
+
+            @Override
+            public void afterCompletion(int status) {
+                TransactionSynchronizationManager.unbindResourceIfPossible(key);
+            }
+        });
     }
 }

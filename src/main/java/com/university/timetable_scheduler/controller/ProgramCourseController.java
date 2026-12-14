@@ -6,6 +6,7 @@ import com.university.timetable_scheduler.dto.response.programcourse.*;
 import com.university.timetable_scheduler.service.impl.ProgramCourseServiceImpl;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import lombok.AllArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -38,20 +39,24 @@ public class ProgramCourseController {
             + "(LEVEL_100 ... or 100 ...), semester (FIRST | SECOND, optional), isCore (true | false, "
             + "default true). Upserts by programCode + courseCode. Valid rows are saved; rejected rows "
             + "are listed with the reason. Pass dryRun=true to validate and see the counts without "
-            + "saving.")
+            + "saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public BulkUploadResponse bulkUploadProgramCourses(
             @RequestPart("file") MultipartFile file,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return programCourseService.bulkUploadProgramCourses(file, dryRun);
+        return programCourseService.bulkUploadProgramCourses(file, academicPeriodId, replace, dryRun);
     }
 
     @Operation(summary = "Bulk upload curriculum entries from a JSON array. Rows use the CSV column names. Pass "
-            + "dryRun=true to validate and see the counts without saving.")
+            + "dryRun=true to validate and see the counts without saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload/array", consumes = MediaType.APPLICATION_JSON_VALUE)
     public BulkUploadResponse bulkUploadProgramCoursesArray(
             @Valid @RequestBody BulkUploadProgramCourseArrayRequest request,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return programCourseService.bulkUploadProgramCoursesArray(request, dryRun);
+        return programCourseService.bulkUploadProgramCoursesArray(request, academicPeriodId, replace, dryRun);
     }
 }

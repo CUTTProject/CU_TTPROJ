@@ -117,7 +117,8 @@ public class BulkUploadSupport {
                 options.dataset(), options.dryRun(), report.getSubmitted(), report.getCreated(),
                 report.getUpdated(), report.getUnchanged(), report.skipped(),
                 report.getErrors().stream().sorted(Comparator.comparingInt(BulkUploadResponse.RowIssue::getRow)).toList(),
-                report.getWarnings().stream().sorted(Comparator.comparingInt(BulkUploadResponse.RowIssue::getRow)).toList());
+                report.getWarnings().stream().sorted(Comparator.comparingInt(BulkUploadResponse.RowIssue::getRow)).toList(),
+                report.getPeriodSelection());
 
         String counts = "%d created, %d updated, %d unchanged, %d skipped".formatted(
                 data.getCreated(), data.getUpdated(), data.getUnchanged(), data.getSkipped());

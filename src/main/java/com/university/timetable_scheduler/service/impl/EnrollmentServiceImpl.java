@@ -51,6 +51,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
     }
 
     @Override
+    @Transactional
     public CreateEnrollmentResponse createEnrollment(CreateEnrollmentRequest request) {
         UUID schoolId = TenantContext.getSchoolId();
         Student student = studentRepository.findByIdAndSchoolId(request.getEnrollmentStudentId(), schoolId)

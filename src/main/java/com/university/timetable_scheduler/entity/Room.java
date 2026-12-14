@@ -10,7 +10,7 @@ import lombok.Setter;
 @NoArgsConstructor
 @Getter
 @Setter
-public class Room extends TenantAwareEntity {
+public class Room extends VersionedEntity {
 
     private String roomBuilding;
 

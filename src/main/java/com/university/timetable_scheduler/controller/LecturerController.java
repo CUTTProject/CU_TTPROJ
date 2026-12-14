@@ -6,6 +6,7 @@ import com.university.timetable_scheduler.dto.response.lecturer.*;
 import com.university.timetable_scheduler.service.impl.LecturerServiceImpl;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import lombok.AllArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -42,20 +43,24 @@ public class LecturerController {
             + "columns are optional, a blank cell clears a stored value and a missing column keeps it; a lecturer without a name is "
             + "shown by staff number. Valid "
             + "rows are saved; rejected rows are listed with the reason. Pass dryRun=true to validate "
-            + "and see the counts without saving.")
+            + "and see the counts without saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public BulkUploadResponse bulkUploadLecturers(
             @RequestPart("file") MultipartFile file,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return lecturerService.bulkUploadLecturers(file, dryRun);
+        return lecturerService.bulkUploadLecturers(file, academicPeriodId, replace, dryRun);
     }
 
     @Operation(summary = "Bulk upload lecturers from a JSON array. Rows use the CSV column names. Pass dryRun=true"
-            + " to validate and see the counts without saving.")
+            + " to validate and see the counts without saving." + ApiDocs.PERIOD_UPLOAD)
     @PostMapping(value = "/bulk-upload/array", consumes = MediaType.APPLICATION_JSON_VALUE)
     public BulkUploadResponse bulkUploadLecturersArray(
             @Valid @RequestBody BulkUploadLecturerArrayRequest request,
+            @RequestParam(required = false) UUID academicPeriodId,
+            @RequestParam(defaultValue = "false") boolean replace,
             @RequestParam(defaultValue = "false") boolean dryRun) {
-        return lecturerService.bulkUploadLecturersArray(request, dryRun);
+        return lecturerService.bulkUploadLecturersArray(request, academicPeriodId, replace, dryRun);
     }
 }

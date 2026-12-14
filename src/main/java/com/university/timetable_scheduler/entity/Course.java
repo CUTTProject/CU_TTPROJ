@@ -12,7 +12,7 @@ import lombok.Setter;
 @NoArgsConstructor
 @Setter
 @AllArgsConstructor
-public class Course extends TenantAwareEntity {
+public class Course extends VersionedEntity {
 
     @Column(length = 20, nullable = false)
     private String courseCode;

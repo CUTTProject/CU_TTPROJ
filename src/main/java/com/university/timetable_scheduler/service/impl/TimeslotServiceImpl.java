@@ -7,6 +7,7 @@ import com.university.timetable_scheduler.entity.Timeslot;
 import com.university.timetable_scheduler.mapper.TimeslotMapper;
 import com.university.timetable_scheduler.repository.SchoolRepository;
 import com.university.timetable_scheduler.repository.TimeslotRepository;
+import com.university.timetable_scheduler.selection.VersioningService;
 import com.university.timetable_scheduler.service.TimeslotService;
 import com.university.timetable_scheduler.status.TimeslotEnum;
 import com.university.timetable_scheduler.tenant.TenantContext;
@@ -25,6 +26,7 @@ public class TimeslotServiceImpl implements TimeslotService {
     private final TimeslotRepository timeslotRepository;
     private final TimeslotMapper timeslotMapper;
     private final SchoolRepository schoolRepository;
+    private final VersioningService versioningService;
 
     private School currentSchool() {
         return schoolRepository.findLiveById(TenantContext.getSchoolId())
@@ -76,11 +78,15 @@ public class TimeslotServiceImpl implements TimeslotService {
     public UpdateTimeslotResponse updateTimeslot(UpdateTimeslotRequest request) {
         Timeslot entity = timeslotRepository.findByIdAndSchoolId(request.getId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Timeslot not found"));
+        VersioningService.Tracker versions = versioningService.tracker(TenantContext.getSchoolId(), null);
+        versions.track(entity);
         timeslotMapper.updateDtoToEntity(request, entity);
         // Checked after merging, since either time may have been left as it was.
         if (entity.getTimeslotStartTime() != null && entity.getTimeslotEndTime() != null) {
             rejectIfInBreak(currentSchool(), entity.getTimeslotStartTime(), entity.getTimeslotEndTime());
         }
+        entity = versions.save(entity);
+
         UpdateTimeslotResponse response = new UpdateTimeslotResponse();
         UpdateTimeslotResponse.Data responseData = new UpdateTimeslotResponse.Data();
         responseData.setTimeslot(timeslotMapper.toResponse(entity));

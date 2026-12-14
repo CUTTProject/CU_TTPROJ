@@ -8,6 +8,7 @@ import com.university.timetable_scheduler.bulk.BulkValues;
 import com.university.timetable_scheduler.dto.request.student.*;
 import com.university.timetable_scheduler.dto.response.bulk.BulkUploadResponse;
 import com.university.timetable_scheduler.dto.response.student.*;
+import com.university.timetable_scheduler.entity.AcademicPeriod;
 import com.university.timetable_scheduler.entity.Department;
 import com.university.timetable_scheduler.entity.Program;
 import com.university.timetable_scheduler.entity.School;
@@ -17,7 +18,10 @@ import com.university.timetable_scheduler.repository.DepartmentRepository;
 import com.university.timetable_scheduler.repository.ProgramRepository;
 import com.university.timetable_scheduler.repository.SchoolRepository;
 import com.university.timetable_scheduler.repository.StudentRepository;
+import com.university.timetable_scheduler.selection.PeriodUploadSupport;
+import com.university.timetable_scheduler.selection.VersioningService;
 import com.university.timetable_scheduler.service.StudentService;
+import com.university.timetable_scheduler.status.AcademicPeriodSelectionEnum.SelectionType;
 import com.university.timetable_scheduler.status.ActivityEnum;
 import com.university.timetable_scheduler.status.BulkUploadEnum;
 import com.university.timetable_scheduler.status.StudentEnum;
@@ -33,6 +37,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 @AllArgsConstructor
@@ -44,6 +49,7 @@ public class StudentServiceImpl implements StudentService {
     private final SchoolRepository schoolRepository;
     private final ActivityServiceImpl activityService;
     private final BulkUploadSupport bulkUploadSupport;
+    private final PeriodUploadSupport periodUploads;
 
     private Program findProgram(java.util.UUID programId) {
         return programRepository.findByIdAndSchoolId(programId, TenantContext.getSchoolId())
@@ -100,6 +106,8 @@ public class StudentServiceImpl implements StudentService {
     public UpdateStudentResponse updateStudent(UpdateStudentRequest request) {
         Student entity = studentRepository.findByIdAndSchoolId(request.getId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"));
+        VersioningService.Tracker versions = periodUploads.tracker(null);
+        versions.track(entity);
         if (request.getStudentFirstName() != null) entity.setStudentFirstName(request.getStudentFirstName());
         if (request.getStudentLastName() != null) entity.setStudentLastName(request.getStudentLastName());
         if (request.getStudentMatriculationNumber() != null) entity.setStudentMatriculationNumber(request.getStudentMatriculationNumber());
@@ -113,6 +121,8 @@ public class StudentServiceImpl implements StudentService {
         if (request.getStudentProgramId() != null) {
             entity.setStudentProgram(findProgram(request.getStudentProgramId()));
         }
+        entity = versions.save(entity);
+
         UpdateStudentResponse response = new UpdateStudentResponse();
         UpdateStudentResponse.Data responseData = new UpdateStudentResponse.Data();
         responseData.setStudent(studentMapper.toResponse(entity));
@@ -131,16 +141,20 @@ public class StudentServiceImpl implements StudentService {
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadStudents(MultipartFile file, boolean dryRun) {
+    public BulkUploadResponse bulkUploadStudents(MultipartFile file, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importCsv(file, BulkUploadStudentArrayRequest.Row.class,
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.STUDENTS, dryRun), this::processStudentRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.STUDENTS, academicPeriodId, dryRun),
+                (rows, report) -> processStudentRows(rows, report, period, replace));
     }
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadStudentsArray(BulkUploadStudentArrayRequest request, boolean dryRun) {
+    public BulkUploadResponse bulkUploadStudentsArray(BulkUploadStudentArrayRequest request, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importRows(request.getRows(),
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.STUDENTS, dryRun), this::processStudentRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.STUDENTS, academicPeriodId, dryRun),
+                (rows, report) -> processStudentRows(rows, report, period, replace));
     }
 
     /**
@@ -149,7 +163,9 @@ public class StudentServiceImpl implements StudentService {
      * student's programme as it was, unless that programme is in a different department from the
      * row's, in which case it is cleared.
      */
-    private void processStudentRows(List<BulkRow<BulkUploadStudentArrayRequest.Row>> rows, BulkUploadReport report) {
+    private void processStudentRows(List<BulkRow<BulkUploadStudentArrayRequest.Row>> rows, BulkUploadReport report,
+            AcademicPeriod period, boolean replace) {
+        VersioningService.Tracker versions = periodUploads.tracker(period);
         School school = currentSchool();
         Map<String, Student> byMatric = BulkValues.index(studentRepository.findAllBySchool_Id(school.getId()),
                 Student::getStudentMatriculationNumber);
@@ -203,6 +219,7 @@ public class StudentServiceImpl implements StudentService {
 
             Student student = byMatric.get(matric);
             boolean isNew = student == null;
+            if (!isNew) versions.track(student);
             if (isNew) {
                 student = new Student();
                 student.setSchool(school);
@@ -231,7 +248,8 @@ public class StudentServiceImpl implements StudentService {
             if (isNew) report.created(); else report.updated();
         }
 
-        studentRepository.saveAll(toSave);
+        List<Student> saved = versions.saveAll(toSave);
+        periodUploads.select(period, SelectionType.STUDENT, saved, replace, report);
     }
 
     /** By id, since a programme's department may be a lazy proxy rather than the loaded instance. */

@@ -8,6 +8,7 @@ import com.university.timetable_scheduler.bulk.BulkValues;
 import com.university.timetable_scheduler.dto.request.program.*;
 import com.university.timetable_scheduler.dto.response.bulk.BulkUploadResponse;
 import com.university.timetable_scheduler.dto.response.program.*;
+import com.university.timetable_scheduler.entity.AcademicPeriod;
 import com.university.timetable_scheduler.entity.Department;
 import com.university.timetable_scheduler.entity.Lecturer;
 import com.university.timetable_scheduler.entity.Program;
@@ -18,7 +19,10 @@ import com.university.timetable_scheduler.repository.LecturerRepository;
 import com.university.timetable_scheduler.repository.ProgramRepository;
 import com.university.timetable_scheduler.repository.SchoolRepository;
 import com.university.timetable_scheduler.repository.StudentRepository;
+import com.university.timetable_scheduler.selection.PeriodUploadSupport;
+import com.university.timetable_scheduler.selection.VersioningService;
 import com.university.timetable_scheduler.service.ProgramService;
+import com.university.timetable_scheduler.status.AcademicPeriodSelectionEnum.SelectionType;
 import com.university.timetable_scheduler.status.ActivityEnum;
 import com.university.timetable_scheduler.status.BulkUploadEnum;
 import com.university.timetable_scheduler.status.ProgramEnum;
@@ -52,6 +56,7 @@ public class ProgramServiceImpl implements ProgramService {
     private final StudentRepository studentRepository;
     private final ActivityServiceImpl activityService;
     private final BulkUploadSupport bulkUploadSupport;
+    private final PeriodUploadSupport periodUploads;
 
     private School currentSchool() {
         return schoolRepository.findLiveById(TenantContext.getSchoolId())
@@ -171,6 +176,8 @@ public class ProgramServiceImpl implements ProgramService {
     public UpdateProgramResponse updateProgram(UpdateProgramRequest request) {
         Program entity = programRepository.findByIdAndSchoolId(request.getId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Program not found"));
+        VersioningService.Tracker versions = periodUploads.tracker(null);
+        versions.track(entity);
 
         if (request.getProgramDepartmentId() != null) {
             entity.setProgramDepartment(findDepartment(request.getProgramDepartmentId()));
@@ -196,6 +203,8 @@ public class ProgramServiceImpl implements ProgramService {
         ensureNameAvailable(effectiveName, entity.getProgramDepartment().getId(), entity.getId());
 
         programMapper.updateDtoToEntity(request, entity);
+
+        entity = versions.save(entity);
 
         UpdateProgramResponse response = new UpdateProgramResponse();
         UpdateProgramResponse.Data responseData = new UpdateProgramResponse.Data();
@@ -232,16 +241,20 @@ public class ProgramServiceImpl implements ProgramService {
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadPrograms(MultipartFile file, boolean dryRun) {
+    public BulkUploadResponse bulkUploadPrograms(MultipartFile file, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importCsv(file, BulkUploadProgramArrayRequest.Row.class,
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.PROGRAMS, dryRun), this::processProgramRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.PROGRAMS, academicPeriodId, dryRun),
+                (rows, report) -> processProgramRows(rows, report, period, replace));
     }
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadProgramsArray(BulkUploadProgramArrayRequest request, boolean dryRun) {
+    public BulkUploadResponse bulkUploadProgramsArray(BulkUploadProgramArrayRequest request, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importRows(request.getRows(),
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.PROGRAMS, dryRun), this::processProgramRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.PROGRAMS, academicPeriodId, dryRun),
+                (rows, report) -> processProgramRows(rows, report, period, replace));
     }
 
     /**
@@ -249,7 +262,9 @@ public class ProgramServiceImpl implements ProgramService {
      * in the same department that has no code yet updates that programme, so programmes created
      * before codes existed are adopted instead of duplicated.
      */
-    private void processProgramRows(List<BulkRow<BulkUploadProgramArrayRequest.Row>> rows, BulkUploadReport report) {
+    private void processProgramRows(List<BulkRow<BulkUploadProgramArrayRequest.Row>> rows, BulkUploadReport report,
+            AcademicPeriod period, boolean replace) {
+        VersioningService.Tracker versions = periodUploads.tracker(period);
         School school = currentSchool();
         UUID schoolId = school.getId();
 
@@ -308,6 +323,7 @@ public class ProgramServiceImpl implements ProgramService {
             }
 
             boolean isNew = program == null;
+            if (!isNew) versions.track(program);
             if (isNew) {
                 program = new Program();
                 program.setSchool(school);
@@ -340,7 +356,8 @@ public class ProgramServiceImpl implements ProgramService {
             if (isNew) report.created(); else report.updated();
         }
 
-        programRepository.saveAll(toSave);
+        List<Program> saved = versions.saveAll(toSave);
+        periodUploads.select(period, SelectionType.PROGRAM, saved, replace, report);
     }
 
     private static String programKey(String programName, UUID departmentId) {

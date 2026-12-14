@@ -12,7 +12,7 @@ import lombok.Setter;
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
-public class Department extends TenantAwareEntity {
+public class Department extends VersionedEntity {
 
     private String departmentName;
 

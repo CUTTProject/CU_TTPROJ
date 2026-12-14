@@ -8,6 +8,7 @@ import com.university.timetable_scheduler.bulk.BulkValues;
 import com.university.timetable_scheduler.dto.request.department.*;
 import com.university.timetable_scheduler.dto.response.bulk.BulkUploadResponse;
 import com.university.timetable_scheduler.dto.response.department.*;
+import com.university.timetable_scheduler.entity.AcademicPeriod;
 import com.university.timetable_scheduler.entity.Department;
 import com.university.timetable_scheduler.entity.Lecturer;
 import com.university.timetable_scheduler.entity.School;
@@ -15,7 +16,10 @@ import com.university.timetable_scheduler.mapper.DepartmentMapper;
 import com.university.timetable_scheduler.repository.DepartmentRepository;
 import com.university.timetable_scheduler.repository.LecturerRepository;
 import com.university.timetable_scheduler.repository.SchoolRepository;
+import com.university.timetable_scheduler.selection.PeriodUploadSupport;
+import com.university.timetable_scheduler.selection.VersioningService;
 import com.university.timetable_scheduler.service.DepartmentService;
+import com.university.timetable_scheduler.status.AcademicPeriodSelectionEnum.SelectionType;
 import com.university.timetable_scheduler.status.BulkUploadEnum;
 import com.university.timetable_scheduler.tenant.TenantContext;
 import jakarta.transaction.Transactional;
@@ -39,6 +43,7 @@ public class DepartmentServiceImpl implements DepartmentService {
     private final SchoolRepository schoolRepository;
     private final LecturerRepository lecturerRepository;
     private final BulkUploadSupport bulkUploadSupport;
+    private final PeriodUploadSupport periodUploads;
 
     private Lecturer findLecturer(UUID lecturerId) {
         return lecturerRepository.findByIdAndSchoolId(lecturerId, TenantContext.getSchoolId())
@@ -98,6 +103,8 @@ public class DepartmentServiceImpl implements DepartmentService {
     public UpdateDepartmentResponse updateDepartment(UpdateDepartmentRequest request) {
         Department entity = departmentRepository.findByIdAndSchoolId(request.getId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Department not found"));
+        VersioningService.Tracker versions = periodUploads.tracker(null);
+        versions.track(entity);
         if (request.getDepartmentCode() != null) {
             if (request.getDepartmentCode().isBlank()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Department code cannot be blank");
@@ -109,6 +116,8 @@ public class DepartmentServiceImpl implements DepartmentService {
             entity.setDepartmentHead(findLecturer(request.getDepartmentHeadId()));
         }
         departmentMapper.updateDtoToEntity(request, entity);
+        entity = versions.save(entity);
+
         UpdateDepartmentResponse response = new UpdateDepartmentResponse();
         UpdateDepartmentResponse.Data responseData = new UpdateDepartmentResponse.Data();
         responseData.setDepartment(departmentMapper.toResponse(entity));
@@ -127,16 +136,20 @@ public class DepartmentServiceImpl implements DepartmentService {
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadDepartments(MultipartFile file, boolean dryRun) {
+    public BulkUploadResponse bulkUploadDepartments(MultipartFile file, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importCsv(file, BulkUploadDepartmentArrayRequest.Row.class,
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.DEPARTMENTS, dryRun), this::processDepartmentRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.DEPARTMENTS, academicPeriodId, dryRun),
+                (rows, report) -> processDepartmentRows(rows, report, period, replace));
     }
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadDepartmentsArray(BulkUploadDepartmentArrayRequest request, boolean dryRun) {
+    public BulkUploadResponse bulkUploadDepartmentsArray(BulkUploadDepartmentArrayRequest request, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importRows(request.getRows(),
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.DEPARTMENTS, dryRun), this::processDepartmentRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.DEPARTMENTS, academicPeriodId, dryRun),
+                (rows, report) -> processDepartmentRows(rows, report, period, replace));
     }
 
     /**
@@ -144,7 +157,9 @@ public class DepartmentServiceImpl implements DepartmentService {
      * lecturers are uploaded after departments, so a first upload usually cannot name one.
      */
     private void processDepartmentRows(List<BulkRow<BulkUploadDepartmentArrayRequest.Row>> rows,
-                                       BulkUploadReport report) {
+                                       BulkUploadReport report,
+            AcademicPeriod period, boolean replace) {
+        VersioningService.Tracker versions = periodUploads.tracker(period);
         School school = currentSchool();
         Map<String, Department> byCode =
                 BulkValues.index(departmentRepository.findAllBySchool_Id(school.getId()), Department::getDepartmentCode);
@@ -167,6 +182,7 @@ public class DepartmentServiceImpl implements DepartmentService {
 
             Department department = byCode.get(code);
             boolean isNew = department == null;
+            if (!isNew) versions.track(department);
             if (isNew) {
                 department = new Department();
                 department.setSchool(school);
@@ -188,6 +204,7 @@ public class DepartmentServiceImpl implements DepartmentService {
             if (isNew) report.created(); else report.updated();
         }
 
-        departmentRepository.saveAll(toSave);
+        List<Department> saved = versions.saveAll(toSave);
+        periodUploads.select(period, SelectionType.DEPARTMENT, saved, replace, report);
     }
 }

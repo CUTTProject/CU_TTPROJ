@@ -7,6 +7,7 @@ import com.university.timetable_scheduler.entity.School;
 import com.university.timetable_scheduler.mapper.AcademicPeriodMapper;
 import com.university.timetable_scheduler.repository.AcademicPeriodRepository;
 import com.university.timetable_scheduler.repository.SchoolRepository;
+import com.university.timetable_scheduler.selection.PeriodSelectionService;
 import com.university.timetable_scheduler.service.AcademicPeriodService;
 import com.university.timetable_scheduler.status.AcademicPeriodEnum;
 import com.university.timetable_scheduler.status.ActivityEnum;
@@ -28,6 +29,7 @@ public class AcademicPeriodServiceImpl implements AcademicPeriodService {
     private final SchoolRepository schoolRepository;
     private final ActivityServiceImpl activityService;
     private final AcademicPeriodGuard academicPeriodGuard;
+    private final PeriodSelectionService periodSelectionService;
 
     private School currentSchool() {
         return schoolRepository.findLiveById(TenantContext.getSchoolId())
@@ -60,6 +62,12 @@ public class AcademicPeriodServiceImpl implements AcademicPeriodService {
         entity.setAcademicPeriodEndDate(request.getAcademicPeriodEndDate());
         AcademicPeriod saved = academicPeriodRepository.saveAndFlush(entity);
         closeOthers(saved);
+        // A period starts with everything in the base; the school then removes what it will not use.
+        // closeOthers cleared the persistence context, so work on a managed copy.
+        AcademicPeriod managed = academicPeriodRepository.findByIdAndSchoolId(saved.getId(), saved.getSchool().getId())
+                .orElseThrow();
+        periodSelectionService.initialize(managed);
+        saved = managed;
         activityService.record(ActivityEnum.ActivityType.ACADEMIC_PERIOD_CREATED, "New academic period created",
                 ActivityServiceImpl.label(saved.getAcademicPeriodName()) + " was created");
         CreateAcademicPeriodResponse response = new CreateAcademicPeriodResponse();

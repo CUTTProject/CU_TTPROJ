@@ -8,6 +8,7 @@ import com.university.timetable_scheduler.bulk.BulkValues;
 import com.university.timetable_scheduler.dto.request.lecturer.*;
 import com.university.timetable_scheduler.dto.response.bulk.BulkUploadResponse;
 import com.university.timetable_scheduler.dto.response.lecturer.*;
+import com.university.timetable_scheduler.entity.AcademicPeriod;
 import com.university.timetable_scheduler.entity.Department;
 import com.university.timetable_scheduler.entity.Lecturer;
 import com.university.timetable_scheduler.entity.School;
@@ -15,7 +16,10 @@ import com.university.timetable_scheduler.mapper.LecturerMapper;
 import com.university.timetable_scheduler.repository.DepartmentRepository;
 import com.university.timetable_scheduler.repository.LecturerRepository;
 import com.university.timetable_scheduler.repository.SchoolRepository;
+import com.university.timetable_scheduler.selection.PeriodUploadSupport;
+import com.university.timetable_scheduler.selection.VersioningService;
 import com.university.timetable_scheduler.service.LecturerService;
+import com.university.timetable_scheduler.status.AcademicPeriodSelectionEnum.SelectionType;
 import com.university.timetable_scheduler.status.ActivityEnum;
 import com.university.timetable_scheduler.status.BulkUploadEnum;
 import com.university.timetable_scheduler.tenant.TenantContext;
@@ -30,6 +34,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 @AllArgsConstructor
@@ -40,6 +45,7 @@ public class LecturerServiceImpl implements LecturerService {
     private final SchoolRepository schoolRepository;
     private final ActivityServiceImpl activityService;
     private final BulkUploadSupport bulkUploadSupport;
+    private final PeriodUploadSupport periodUploads;
 
     private School currentSchool() {
         return schoolRepository.findLiveById(TenantContext.getSchoolId())
@@ -86,6 +92,8 @@ public class LecturerServiceImpl implements LecturerService {
     public UpdateLecturerResponse updateLecturer(UpdateLecturerRequest request) {
         Lecturer entity = lecturerRepository.findByIdAndSchoolId(request.getId(), TenantContext.getSchoolId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lecturer not found"));
+        VersioningService.Tracker versions = periodUploads.tracker(null);
+        versions.track(entity);
         if (request.getLecturerStaffNumber() != null) entity.setLecturerStaffNumber(request.getLecturerStaffNumber());
         if (request.getLecturerFirstName() != null) entity.setLecturerFirstName(request.getLecturerFirstName());
         if (request.getLecturerLastName() != null) entity.setLecturerLastName(request.getLecturerLastName());
@@ -95,6 +103,8 @@ public class LecturerServiceImpl implements LecturerService {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Department not found"));
             entity.setLecturerDepartment(department);
         }
+        entity = versions.save(entity);
+
         UpdateLecturerResponse response = new UpdateLecturerResponse();
         UpdateLecturerResponse.Data responseData = new UpdateLecturerResponse.Data();
         responseData.setLecturer(lecturerMapper.toResponse(entity));
@@ -113,21 +123,27 @@ public class LecturerServiceImpl implements LecturerService {
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadLecturers(MultipartFile file, boolean dryRun) {
+    public BulkUploadResponse bulkUploadLecturers(MultipartFile file, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importCsv(file, BulkUploadLecturerArrayRequest.Row.class,
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.LECTURERS, dryRun), this::processLecturerRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.LECTURERS, academicPeriodId, dryRun),
+                (rows, report) -> processLecturerRows(rows, report, period, replace));
     }
 
     @Override
     @Transactional
-    public BulkUploadResponse bulkUploadLecturersArray(BulkUploadLecturerArrayRequest request, boolean dryRun) {
+    public BulkUploadResponse bulkUploadLecturersArray(BulkUploadLecturerArrayRequest request, UUID academicPeriodId, boolean replace, boolean dryRun) {
+        AcademicPeriod period = periodUploads.openPeriod(academicPeriodId);
         return bulkUploadSupport.importRows(request.getRows(),
-                BulkUploadOptions.of(BulkUploadEnum.BulkDataset.LECTURERS, dryRun), this::processLecturerRows);
+                new BulkUploadOptions(BulkUploadEnum.BulkDataset.LECTURERS, academicPeriodId, dryRun),
+                (rows, report) -> processLecturerRows(rows, report, period, replace));
     }
 
     /** Upserts on {@code lecturerStaffNumber}. */
     private void processLecturerRows(List<BulkRow<BulkUploadLecturerArrayRequest.Row>> rows,
-                                     BulkUploadReport report) {
+                                     BulkUploadReport report,
+            AcademicPeriod period, boolean replace) {
+        VersioningService.Tracker versions = periodUploads.tracker(period);
         School school = currentSchool();
         Map<String, Lecturer> byStaffNumber =
                 BulkValues.index(lecturerRepository.findAllBySchool_Id(school.getId()), Lecturer::getLecturerStaffNumber);
@@ -155,6 +171,7 @@ public class LecturerServiceImpl implements LecturerService {
 
             Lecturer lecturer = byStaffNumber.get(staffNumber);
             boolean isNew = lecturer == null;
+            if (!isNew) versions.track(lecturer);
             if (isNew) {
                 lecturer = new Lecturer();
                 lecturer.setSchool(school);
@@ -170,6 +187,7 @@ public class LecturerServiceImpl implements LecturerService {
             if (isNew) report.created(); else report.updated();
         }
 
-        lecturerRepository.saveAll(toSave);
+        List<Lecturer> saved = versions.saveAll(toSave);
+        periodUploads.select(period, SelectionType.LECTURER, saved, replace, report);
     }
 }

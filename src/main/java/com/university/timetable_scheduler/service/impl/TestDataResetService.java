@@ -24,7 +24,7 @@ public class TestDataResetService {
     private static final List<String> ENTITIES_IN_DELETE_ORDER = List.of(
             "TimetableConflict", "TimetableGeneration",
             "Enrollment", "Event", "SectionLecturer", "SectionRoom", "SectionTimeslot", "Section",
-            "ProgramCourse", "Student", "AcademicPeriod", "Timeslot", "Room", "Course", "Program",
+            "ProgramCourse", "Student", "AcademicPeriodSelection", "AcademicPeriod", "Timeslot", "Room", "Course", "Program",
             "Lecturer", "Department", "Activity");
 
     private final EntityManager entityManager;
