@@ -17,7 +17,7 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = "webhook")
 @Getter
 @Setter
-public class WebhookProperties {
+public class  WebhookProperties {
 
     /** Short on purpose: an unreachable receiver is usually down, not slow. */
     private Duration connectTimeout = Duration.ofSeconds(5);
